@@ -60,7 +60,8 @@ const listCatalog = async (req, res) => {
     const out = await callAdmin(admin.adminListOnlineCatalog, { params: { storeId } });
     if (!out.body?.success) { console.error('[expressOwner.listCatalog] admin catalogue failed:', out.status, out.body?.message); return send(res, out); }
 
-    const sps = await ExpressStoreProduct.find({ store: storeId }).select('product isAvailable stockQty priceOverride approval').lean();
+    const sps = await ExpressStoreProduct.find({ store: storeId }).select('product isAvailable stockQty priceOverride pluOverride approval').lean();
+    const sysPlu = Object.fromEntries((await ExpressProduct.find({ _id: { $in: sps.map(x => x.product) } }).select('plu').lean()).map(x => [String(x._id), x.plu ?? null]));
     const spByProduct = Object.fromEntries(sps.map((s) => [String(s.product), s]));
     const own = await ExpressProduct.find({ ownerStore: storeId }).select('_id').lean();
     const ownIds = new Set(own.map((p) => String(p._id)));
@@ -72,6 +73,9 @@ const listCatalog = async (req, res) => {
         inStore: !!sp,
         isAvailable: sp ? sp.isAvailable : false,
         sellingPrice: sp?.priceOverride ?? null,
+        plu: sp ? (sp.pluOverride ?? sysPlu[String(sp.product)] ?? null) : null,
+        systemPlu: sp ? (sysPlu[String(sp.product)] ?? null) : null,
+        pluIsCustom: !!(sp && sp.pluOverride != null),
         stockQty: sp ? sp.stockQty : 0,
         approvalStatus: sp ? (sp.approval?.status || 'approved') : null,
         approvalNote: sp?.approval?.note || null,
@@ -686,7 +690,37 @@ const saveGst = async (req, res) => {
   }
 };
 
+// PATCH /owner/items/:productId/plu — set / clear MY store's code for a product.
+// body: { plu: 1–9999 | null }. null/'' removes the override (back to the system code).
+// The code must not clash with any other product's code in this store (override or system).
+const setItemPlu = async (req, res) => {
+  try {
+    const storeId = String(req.manager.store);
+    const pop = { path: 'product', select: 'plu name koyambeduProduct', populate: { path: 'koyambeduProduct', select: 'name' } };
+    const sp = await ExpressStoreProduct.findOne({ store: storeId, product: req.params.productId }).populate(pop);
+    if (!sp) return fail(res, 404, 'This product is not in your store');
+    const raw = req.body?.plu;
+    if (raw === null || raw === '' || raw === undefined) {
+      await ExpressStoreProduct.updateOne({ _id: sp._id }, { $unset: { pluOverride: 1 } });
+      return res.json({ success: true, plu: sp.product?.plu ?? null, systemPlu: sp.product?.plu ?? null, pluIsCustom: false });
+    }
+    const code = Number(raw);
+    if (!Number.isInteger(code) || code < 1 || code > 9999) return fail(res, 400, 'Code must be a whole number from 1 to 9999');
+    const others = await ExpressStoreProduct.find({ store: storeId, _id: { $ne: sp._id } }).populate(pop).lean();
+    const clash = others.find(o => ExpressStoreProduct.effectivePlu(o) === code);
+    if (clash) return fail(res, 409, `Code ${code} is already used by "${clash.product?.koyambeduProduct?.name || clash.product?.name || 'another product'}" in your store`);
+    if (code === sp.product?.plu) await ExpressStoreProduct.updateOne({ _id: sp._id }, { $unset: { pluOverride: 1 } });
+    else await ExpressStoreProduct.updateOne({ _id: sp._id }, { $set: { pluOverride: code } });
+    res.json({ success: true, plu: code, systemPlu: sp.product?.plu ?? null, pluIsCustom: code !== sp.product?.plu });
+  } catch (err) {
+    if (err.code === 11000) return fail(res, 409, 'That code is already used in your store');
+    console.error('[expressOwner.setItemPlu]', err);
+    fail(res, 500, 'Failed to save code');
+  }
+};
+
 module.exports = {
+  setItemPlu,
   getGst, saveGst,
   getStoreSettings, updateMyDeliverySlots, updateMyDeliveryFee, toggleMyPause, toggleMyOnlineShop,
   adminListApprovals, adminDecideApprovals, adminSetApprovalRequired,

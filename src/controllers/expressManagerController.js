@@ -114,7 +114,7 @@ const listMyStoreProductsForPrint = async (req, res) => {
         name: sp.product.koyambeduProduct.name,
         nameTamil: sp.product.koyambeduProduct.nameTamil || '',
         unit: sp.product.unit,
-        plu: sp.product.plu ?? null,
+        plu: sp.pluOverride ?? sp.product.plu ?? null,
         price: sp.priceOverride ?? computeSellingPrice(sp.product, marginConfig, 1).sellingPricePerUnit,
       }));
     res.json({ success: true, products });

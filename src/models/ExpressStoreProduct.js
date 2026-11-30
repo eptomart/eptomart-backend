@@ -31,6 +31,9 @@ const expressStoreProductSchema = new mongoose.Schema({
   // means "use the global computed price", which is the default and
   // preserves all existing pricing behavior.
   priceOverride: { type: Number, default: null, min: 0 },
+  // Store owner's own POS code for this product at THIS store. Replaces the system-generated
+  // ExpressProduct.plu here only (see effectivePlu). Omitted (never null) when not set.
+  pluOverride: { type: Number, min: 1, max: 9999 },
   // Audit trail for the last ON/OFF flip (section 11 requires who/when)
   lastToggle: {
     isAvailable: { type: Boolean, default: null },
@@ -41,5 +44,10 @@ const expressStoreProductSchema = new mongoose.Schema({
 
 expressStoreProductSchema.index({ store: 1, product: 1 }, { unique: true });
 expressStoreProductSchema.index({ store: 1, isAvailable: 1 });
+// One owner-set code per store (partial: only documents that actually have an override)
+expressStoreProductSchema.index({ store: 1, pluOverride: 1 }, { unique: true, partialFilterExpression: { pluOverride: { $type: 'number' } } });
+
+/** The code POS staff type: the owner's override if set, else the system-generated one. */
+expressStoreProductSchema.statics.effectivePlu = (sp) => (sp?.pluOverride ?? sp?.product?.plu ?? null);
 
 module.exports = mongoose.model('ExpressStoreProduct', expressStoreProductSchema);

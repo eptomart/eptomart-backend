@@ -17,10 +17,14 @@ const { computeSellingPrice } = require('../services/expressPricingService');
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
 const MAX_HELD_BILLS = 5;
 
+// Read on every bill-line change; changes rarely → cached 15 s to take a DB round trip off each tap.
+const { memo: ttlMemo } = require('../utils/ttlCache');
 async function getMarginConfig() {
-  let config = await ExpressMarginConfig.findOne({ key: 'default' });
-  if (!config) config = await ExpressMarginConfig.create({ key: 'default' });
-  return config;
+  return ttlMemo('express:marginConfig:pos', 15000, async () => {
+    let config = await ExpressMarginConfig.findOne({ key: 'default' });
+    if (!config) config = await ExpressMarginConfig.create({ key: 'default' });
+    return config;
+  });
 }
 
 const genBillNo = () => 'POS-' + Date.now().toString(36).toUpperCase();
@@ -45,7 +49,7 @@ const listProducts = async (req, res) => {
           : (sp.product.image || null),
         unit: sp.product.unit,
         stockQty: sp.stockQty,
-        plu: sp.product.plu ?? null,
+        plu: sp.pluOverride ?? sp.product.plu ?? null,
         // A per-store price override (set by admin when assigning this
         // product to this store) replaces the globally-computed margin
         // price for this store only — see ExpressStoreProduct.priceOverride.
@@ -356,7 +360,7 @@ const recognizeItem = async (req, res) => {
       name: sp.product.koyambeduProduct?.name || sp.product.name,
       nameTamil: sp.product.koyambeduProduct?.nameTamil || '',
       unit: sp.product.unit,
-      plu: sp.product.plu ?? null,
+      plu: sp.pluOverride ?? sp.product.plu ?? null,
       stockQty: sp.stockQty,
       price: sp.priceOverride ?? computeSellingPrice(sp.product, config, 1).sellingPricePerUnit,
     }));

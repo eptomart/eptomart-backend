@@ -13,6 +13,9 @@ const businessSettingsSchema = new mongoose.Schema({
   city:    { type: String, default: 'Chennai' },
   pincode: { type: String, default: '600087' },
 
+  // Site-wide AI shopping assistant (floating robot). Off until Super Admin enables it in Dev Settings.
+  aiAssistantEnabled: { type: Boolean, default: false },
+
   // Koyambedu Daily home hero video (admin-configurable)
   koyambeduHeroVideo: {
     enabled: { type: Boolean, default: false },

@@ -13,6 +13,12 @@ const businessSettingsSchema = new mongoose.Schema({
   city:    { type: String, default: 'Chennai' },
   pincode: { type: String, default: '600087' },
 
+  // Home page "Top picks today" strip — master switch + title (Super Admin, Dev Settings)
+  homePicks: {
+    enabled: { type: Boolean, default: false },
+    title:   { type: String, default: 'Top picks today', maxlength: 40 },
+  },
+
   // Site-wide AI shopping assistant (floating robot). Off until Super Admin enables it in Dev Settings.
   aiAssistantEnabled: { type: Boolean, default: false },
 

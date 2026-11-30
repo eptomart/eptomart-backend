@@ -54,6 +54,8 @@ function getGeo(ip) {
   });
 }
 
+const recentHits = new Map(); // `${sessionId}|${path}` -> last recorded ms
+
 const trackVisitor = async (req, res, next) => {
   // Only track GET requests to non-static routes
   if (req.method !== 'GET') return next();
@@ -70,6 +72,13 @@ const trackVisitor = async (req, res, next) => {
       sessionId = uuidv4();
       res.setHeader('x-session-id', sessionId);
     }
+
+    // Throttle: one analytics row per session + path per minute. Every API GET used to
+    // write a document, multiplying DB writes on busy pages.
+    const tk = `${sessionId}|${req.path}`, nowMs = Date.now();
+    if ((recentHits.get(tk) || 0) > nowMs - 60000) return next();
+    if (recentHits.size > 20000) recentHits.clear();
+    recentHits.set(tk, nowMs);
 
     const { browser, os, device } = parseUserAgent(userAgent);
 

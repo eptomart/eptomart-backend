@@ -28,6 +28,7 @@ const KoyambeduExpenseParty         = require('../models/KoyambeduExpenseParty')
 const KoyambeduDayExpense           = require('../models/KoyambeduDayExpense');
 const KoyambeduOfferBroadcast       = require('../models/KoyambeduOfferBroadcast');
 const { notifyAudience, notifyAll } = require('../utils/pushNotification');
+const { memo: ttlMemo } = require('../utils/ttlCache');
 const { effectivePercents, applyFeeDiscount, offerStatuses, resolveOffers } = require('../utils/koyambeduFeeDiscount');
 /** Fee waiver % for a customer = max(global promo, per-customer). */
 const feeWaiverFor = async (userId) => {
@@ -287,8 +288,8 @@ const maskOrder = (order) => {
 
 /** GET /api/koyambedu/categories */
 const getCategories = async (req, res) => {
-  const cats = await KoyambeduCategory.find({ status: 'approved', isActive: true })
-    .sort({ sortOrder: 1, name: 1 }).lean();
+  const cats = await ttlMemo('kbd:cats', 30000, () => KoyambeduCategory.find({ status: 'approved', isActive: true })
+    .sort({ sortOrder: 1, name: 1 }).lean());
   // Build tree: root categories + their children
   const roots    = cats.filter(c => !c.parent);
   const children = cats.filter(c => c.parent);
@@ -600,21 +601,28 @@ const checkDeliveryAvailability = async (req, res) => {
 };
 
 /** GET /api/koyambedu/slots */
+let _slotMigrationsDone = false;
 const getDeliverySlots = async (req, res) => {
-  await KoyambeduDeliverySlot.seedDefaults();
-  // One-time migration: fix any old '10:00' or '14:00' cutoffs on today slots to '08:00'
-  await KoyambeduDeliverySlot.updateMany(
-    { type: 'today', cutoffTime: { $in: ['10:00', '14:00'] } },
-    { $set: { cutoffTime: '08:00' } }
-  ).catch(() => {});
-  // Migrate existing products that still have sameDayCutoff '10:00' to '08:00'
-  await KoyambeduProduct.updateMany(
-    { sameDayCutoff: '10:00' },
-    { $set: { sameDayCutoff: '08:00' } }
-  ).catch(() => {});
+  // Seed + legacy-cutoff migrations only need to run once per server start — they used to
+  // run (including a full-collection product updateMany) on EVERY request.
+  if (!_slotMigrationsDone) {
+    await KoyambeduDeliverySlot.seedDefaults();
+    // One-time migration: fix any old '10:00' or '14:00' cutoffs on today slots to '08:00'
+    await KoyambeduDeliverySlot.updateMany(
+      { type: 'today', cutoffTime: { $in: ['10:00', '14:00'] } },
+      { $set: { cutoffTime: '08:00' } }
+    ).catch(() => {});
+    // Migrate existing products that still have sameDayCutoff '10:00' to '08:00'
+    await KoyambeduProduct.updateMany(
+      { sameDayCutoff: '10:00' },
+      { $set: { sameDayCutoff: '08:00' } }
+    ).catch(() => {});
+    _slotMigrationsDone = true;
+  }
   const now   = new Date();
   const hhmm  = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
-  const slots = await KoyambeduDeliverySlot.find({ isActive: true }).sort({ sortOrder: 1 }).lean();
+  // Slot rows rarely change; cache 30 s. `available` is still computed live below.
+  const slots = await ttlMemo('kbd:slots', 30000, () => KoyambeduDeliverySlot.find({ isActive: true }).sort({ sortOrder: 1 }).lean());
   // Mark today slots as expired if past 8 AM cutoff
   const enriched = slots.map(s => ({
     ...s,
@@ -8116,11 +8124,12 @@ const getProductsByCategory = async (req, res) => {
       $or: [{ approvalStatus: 'approved' }, { approvalStatus: { $exists: false } }],
     };
 
-    const products = await KoyambeduProduct.find(base)
+    // Public + heavy (loads every live product) → cache 30 s
+    const products = await ttlMemo('kbd:byCat', 30000, () => KoyambeduProduct.find(base)
       .populate('category', 'name nameTamil icon slug sortOrder')
       .populate('seller', 'businessName')
       .sort({ totalOrders: -1, priceUpdatedAt: -1, createdAt: -1 })
-      .lean();
+      .lean());
 
     const enriched = products.map(p => ({
       ...p,

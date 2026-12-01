@@ -8871,6 +8871,8 @@ async function computeKoyambeduPnLForCycle(cycle) {
     ? await KoyambeduProcurementChecklist.find({ cycle, productKey: { $in: [...productKeys] } }).lean()
     : [];
   const checklistMap = Object.fromEntries(checklist.map(c => [c.productKey, c]));
+  // Default procurement cost comes from A88 landing cost; anything typed by hand still wins.
+  const a88Costs = await require('../services/a88Service').landingCostMap(cycle, productKeys).catch(() => new Map());
 
   const itemRollup = {};   // productKey -> { productName, unit, totalQty, purchaseCost, loadmanCost, totalProcurement, procuredBy }
   const procuredByRollup = {}; // name -> { name, totalQty, purchaseCost, loadmanCost, totalProcurement, products: Set }
@@ -8891,7 +8893,9 @@ async function computeKoyambeduPnLForCycle(cycle) {
       // shared per-product-per-day value from the Procurement checklist —
       // lets admin enter procurement cost bill by bill instead of only one
       // figure applied to every order at once.
-      const purchaseCostPerUnit = item.procurementCostPerUnit ?? c?.purchaseCostPerUnit ?? null;
+      const a88c = a88Costs.get(productKey);
+      const purchaseCostPerUnit = item.procurementCostPerUnit ?? c?.purchaseCostPerUnit ?? a88c?.cost ?? null;
+      const costSource = item.procurementCostPerUnit != null ? 'bill' : c?.purchaseCostPerUnit != null ? 'manual' : a88c ? 'a88' : null;
       const lineePurchaseCost = (purchaseCostPerUnit || 0) * qty;
       const lineLoadmanCost = 0;   // loadman no longer allocated to items (see day overheads)
       const procuredByName = c?.purchasedByName || null;
@@ -8904,7 +8908,7 @@ async function computeKoyambeduPnLForCycle(cycle) {
         itemRollup[productKey] = {
           productKey, productName: item.name, unit: item.unit || item.unitLabel || 'kg',
           gradeKey: item.gradeKey || null, gradeName: item.gradeName || null,
-          totalQty: 0, purchaseCostPerUnit, purchaseCost: 0, loadmanCost: 0, totalProcurement: 0,
+          totalQty: 0, purchaseCostPerUnit, costSource, purchaseCost: 0, loadmanCost: 0, totalProcurement: 0,
           revenue: 0, procuredBy: procuredByName,
         };
       }
@@ -8939,6 +8943,8 @@ async function computeKoyambeduPnLForCycle(cycle) {
         // this exact item, vs the shared day-level checklist value — lets
         // the UI show which figure is actually in effect for this bill.
         isBillOverride: item.procurementCostPerUnit != null,
+        costSource,
+        costProvisional: costSource === 'a88' ? !!a88c?.provisional : false,
         loadmanCost: lineLoadmanCost,
         loadmanEligible: isLoadmanEligible(item.unit || item.unitLabel, lineRevenue),
         totalProcurement: lineePurchaseCost + lineLoadmanCost,

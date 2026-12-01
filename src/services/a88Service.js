@@ -277,6 +277,33 @@ async function transferToExpress({ partyId, lines, date }) {
   return mv;
 }
 
+/**
+ * Procurement cost per unit from A88 for the P&L: weighted-average landing cost of the most recent
+ * purchase day on/before `cycle`, per P&L productKey (productId or productId__gradeKey).
+ * Returns Map(productKey → { cost, provisional }).
+ */
+async function landingCostMap(cycle, productKeys) {
+  const out = new Map();
+  const ids = [...new Set([...productKeys].map(k => String(k).split('__')[0]).filter(k => /^[a-f0-9]{24}$/i.test(k)))];
+  if (!ids.length) return out;
+  const items = await A88Item.find({ product: { $in: ids } }).select('product gradeKey').lean();
+  if (!items.length) return out;
+  const lots = await A88Lot.find({ item: { $in: items.map(i => i._id) }, date: { $lte: cycle } }).select('item date qtyIn buyRate overheadPerKg settled').lean();
+  const latest = new Map(); // item → latest date
+  for (const l of lots) { const k = String(l.item); if (!latest.has(k) || l.date > latest.get(k)) latest.set(k, l.date); }
+  const agg = new Map();
+  for (const l of lots) {
+    const k = String(l.item); if (l.date !== latest.get(k)) continue;
+    const a = agg.get(k) || { v: 0, q: 0, prov: false }; a.v += l.qtyIn * landingOf(l); a.q += l.qtyIn; if (!l.settled) a.prov = true; agg.set(k, a);
+  }
+  for (const it of items) {
+    const a = agg.get(String(it._id)); if (!a || !(a.q > 0)) continue;
+    const key = it.gradeKey ? `${it.product}__${it.gradeKey}` : String(it.product);
+    out.set(key, { cost: r2(a.v / a.q), provisional: a.prov });
+  }
+  return out;
+}
+
 // ── Bills ────────────────────────────────────────────────────────────────────
 async function generateBills(date) {
   date = date || istDay();
@@ -311,6 +338,6 @@ async function generateBills(date) {
 
 module.exports = {
   A88Error, istDay, isDay, overheadPerKg, lotBuyRate, landingOf, planFifo, itemsForProduct,
-  syncCatalog, ensureItem, recordPurchase, deletePurchase, settleDay, reopenDay,
+  landingCostMap, syncCatalog, ensureItem, recordPurchase, deletePurchase, settleDay, reopenDay,
   takeStock, reverseMovement, reverseForOrder, allocatePending, listPending, cancelBackorder, findStoreForPhone, takeForOrder, transferToExpress, generateBills,
 };

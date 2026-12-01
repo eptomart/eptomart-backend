@@ -218,6 +218,7 @@ router.post('/admin/create', protectAdmin, async (req, res) => {
       code, discountType, discountValue, maxDiscount,
       minOrderValue, maxUsage, validFrom, validTo,
       description, platformRestriction, assignedSellerId, assignedSellerName,
+      firstOrderOnly, isWelcomeOffer,
     } = req.body;
 
     if (!code || !discountType || !discountValue || !validFrom || !validTo) {
@@ -226,7 +227,10 @@ router.post('/admin/create', protectAdmin, async (req, res) => {
     const existing = await EptoFreshCoupon.findOne({ code: code.toUpperCase().trim() });
     if (existing) return res.status(400).json({ success: false, message: 'Coupon code already exists' });
 
+    if (isWelcomeOffer) await EptoFreshCoupon.updateMany({ isWelcomeOffer: true }, { $set: { isWelcomeOffer: false } });
     const coupon = await EptoFreshCoupon.create({
+      firstOrderOnly:      !!(firstOrderOnly || isWelcomeOffer),
+      isWelcomeOffer:      !!isWelcomeOffer,
       code:                code.toUpperCase().trim(),
       discountType:        discountType || 'percent',
       discountValue:       Number(discountValue),

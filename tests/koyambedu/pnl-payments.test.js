@@ -23,19 +23,22 @@ function stub({ orders = [], entries = [], legacy = 0 } = {}) {
 }
 const day = async () => { const r = fakeRes(); await ctrl.adminPnLDay({ query: { cycle: '2026-11-10' } }, r); return r.body; };
 
-test('PP-01 legacy loadmanCharge still used when no ledger entries', async () => {
+test('PP-01 legacy loadmanCharge is ignored (loadman now lives in A88 landing cost)', async () => {
   stub({ orders: [order('o1', 10, 100)], legacy: 100 });
   const b = await day();
-  assert.equal(b.loadmanCharge, 100);
+  assert.equal(b.loadmanCharge, 0);
+  assert.equal(b.dayOverheads, 0);
   assert.equal(b.dayTransportCharge, 0);
 });
 
-test('PP-02 ledger loadman entries sum and override legacy', async () => {
+test('PP-02 old ledger loadman entries are ignored and hidden', async () => {
   stub({ orders: [order('o1', 10, 100)], legacy: 999, entries: [
     { kind: 'loadman', amount: 60, paidBy: 'Ravi' }, { kind: 'loadman', amount: 40, paidBy: 'Ravi' }] });
   const b = await day();
-  assert.equal(b.loadmanCharge, 100);
-  assert.equal(b.settlement.find(p => p.name === 'Ravi').loadman, 100);
+  assert.equal(b.loadmanCharge, 0);
+  assert.equal(b.dayOverheads, 0);
+  assert.equal(b.expenseEntries.length, 0);
+  assert.equal(b.settlement.find(p => p.name === 'Ravi'), undefined);
 });
 
 test('PP-03 day transport / misc are DAY overheads — not pushed onto bills', async () => {
@@ -53,14 +56,14 @@ test('PP-03 day transport / misc are DAY overheads — not pushed onto bills', a
   assert.deepEqual(b.miscByCategory, [{ category: 'Stationery', amount: 100 }]);
 });
 
-test('PP-03b loadman is a day overhead, never allocated to items', async () => {
+test('PP-03b loadman no longer affects P&L at all', async () => {
   stub({ orders: [order('o1', 10, 100)], entries: [{ kind: 'loadman', amount: 100, paidBy: 'A' }] });
   const b = await day();
-  assert.equal(b.loadmanCharge, 100);
+  assert.equal(b.loadmanCharge, 0);
   assert.equal(b.orders[0].loadmanCost, 0);
   assert.equal(b.itemRollup[0].loadmanCost, 0);
-  assert.equal(b.dayOverheads, 100);
-  assert.equal(b.dayProfit, 900);
+  assert.equal(b.dayOverheads, 0);
+  assert.equal(b.dayProfit, 1000);
 });
 
 test('PP-04 overheads on a day with no orders still reduce the day result', async () => {
@@ -75,7 +78,7 @@ test('PP-05 settlement: who paid what out of pocket (procurement, loadman, trans
     { kind: 'loadman', amount: 10, paidBy: 'A' }, { kind: 'misc', amount: 7, paidBy: 'A' }, { kind: 'transport', amount: 5 }] });
   const b = await day();
   const a = b.settlement.find(p => p.name === 'A');
-  assert.deepEqual([a.loadman, a.misc, a.billCosts, a.total], [10, 7, 25, 42]);
+  assert.deepEqual([a.loadman, a.misc, a.billCosts, a.total], [0, 7, 25, 32]);
   assert.ok(b.settlement.find(p => p.name === '(not set)'));
 });
 

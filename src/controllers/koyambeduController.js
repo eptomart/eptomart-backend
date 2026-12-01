@@ -8847,9 +8847,9 @@ async function computeKoyambeduPnLForCycle(cycle) {
   const miscByCategory = Object.values(miscEntries.reduce((m, e) => {
     const k = e.category || 'Other'; m[k] = m[k] || { category: k, amount: 0 }; m[k].amount += e.amount || 0; return m;
   }, {}));
-  const loadmanCharge = loadmanEntries.length
-    ? loadmanEntries.reduce((s, e) => s + (e.amount || 0), 0)
-    : (dailyExpense?.loadmanCharge || 0);
+  // Loadman is no longer part of P&L — it is entered once in A88 settlement and is already inside
+  // the A88 landing cost used as procurement cost. Old entries are kept in the database but ignored here.
+  const loadmanCharge = 0;
   // Accounting: loadman is a DAY-LEVEL overhead (booked with miscellaneous
   // expenses at day end), NOT spread over items — so no per-unit rate.
   const loadmanPerUnitRate = 0;
@@ -9020,13 +9020,13 @@ async function computeKoyambeduPnLForCycle(cycle) {
     loadmanCharge,
     loadmanPerUnitRate,
     dayTransportCharge, miscTotal, miscByCategory, dayOverheads, orderCostTotal, grossProfit,
-    expenseEntries: expenseEntries.map(e => ({ _id: e._id, kind: e.kind, category: e.category || '', amount: e.amount, paidBy: e.paidBy || '', paidTo: e.paidTo || '', note: e.note || '', createdAt: e.createdAt })),
+    expenseEntries: expenseEntries.filter(e => e.kind !== 'loadman').map(e => ({ _id: e._id, kind: e.kind, category: e.category || '', amount: e.amount, paidBy: e.paidBy || '', paidTo: e.paidTo || '', note: e.note || '', createdAt: e.createdAt })),
     // Who paid what out of pocket → what the business owes each person.
     settlement: (() => {
       const m = {};
       const row = (n) => (m[n] = m[n] || { name: n, procurement: 0, loadman: 0, transport: 0, misc: 0, billCosts: 0, total: 0 });
       const add = (n, k, v) => { if (!(v > 0)) return; const r = row((n || '').trim() || '(not set)'); r[k] += v; r.total += v; };
-      for (const e of expenseEntries) add(e.paidBy, e.kind, e.amount);
+      for (const e of expenseEntries) if (e.kind !== 'loadman') add(e.paidBy, e.kind, e.amount);
       for (const o of orderLines) add(o.costPaidBy, 'billCosts', (o.transportCost || 0) + (o.packingCost || 0));
       for (const p of Object.values(procuredByRollup)) add(p.name, 'procurement', p.purchaseCost);
       return Object.values(m).sort((a, b) => b.total - a.total);

@@ -406,7 +406,7 @@ const getStoreEta = async (req, res) => {
 // online for this store show up, at the admin-set online price. Response
 // shape intentionally matches getCatalogue's exactly, so the shop page
 // needs no changes beyond which URL it calls.
-const getOnlineCatalogue = async (req, res) => {
+const _getOnlineCatalogueUncached = async (req, res) => {
   try {
     const { storeId } = req.params;
     // isActive deliberately left OUT of this query (unlike isArchived,
@@ -500,6 +500,25 @@ const getOnlineCatalogue = async (req, res) => {
   } catch (err) {
     console.error('[express.getOnlineCatalogue]', err);
     fail(res, 500, 'Failed to load catalogue');
+  }
+};
+
+// Public catalogue is read on every shop open; build it once per few seconds per store
+// (stock changes clear it immediately via clearCatalogueCache, see sales/owner edits).
+const { memo: ttlMemo, clear: ttlClear } = require('../utils/ttlCache');
+const clearCatalogueCache = (storeId) => ttlClear(`express:cat:${storeId}`);
+const getOnlineCatalogue = async (req, res) => {
+  try {
+    const body = await ttlMemo(`express:cat:${req.params.storeId}`, 8000, () => new Promise((resolve, reject) => {
+      const cap = { code: 200, status(c) { cap.code = c; return cap; },
+        json(b) { if (cap.code === 200 && b?.success) resolve(b); else reject(Object.assign(new Error('not cacheable'), { cap: { code: cap.code, body: b } })); } };
+      _getOnlineCatalogueUncached(req, cap).catch(reject);
+    }));
+    res.json(body);
+  } catch (e) {
+    if (e.cap) return res.status(e.cap.code).json(e.cap.body);
+    console.error('[express.getOnlineCatalogue]', e);
+    res.status(500).json({ success: false, message: 'Failed to load products' });
   }
 };
 
@@ -1152,6 +1171,7 @@ async function confirmExpressPayment(order, { razorpayPaymentId, razorpaySignatu
     }
   }
   require('../services/a88Service').autoRefillStore(order.store, order.items.map(i => i.product)).catch(() => {});
+  clearCatalogueCache(order.store);
   if (stockShortfall) {
     order.notes = (order.notes ? order.notes + ' | ' : '') + 'Stock shortfall at payment time — verify before fulfilling.';
     await order.save();

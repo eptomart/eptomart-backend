@@ -304,6 +304,76 @@ async function landingCostMap(cycle, productKeys) {
   return out;
 }
 
+// ── Express store ↔ A88 (owner-driven supply, price from landing cost, auto-refill) ──
+const GRADE_ORDER = { premium: 0, mixed: 1, economy: 2, '': 3 };
+async function linkedPartyForStore(storeId) {
+  return A88Store.findOne({ kind: 'express', isActive: true, expressStore: storeId }).lean();
+}
+async function _itemsForKbd(kbdId) {
+  const items = await A88Item.find({ product: kbdId }).lean();
+  return items.sort((a, b) => (GRADE_ORDER[a.gradeKey] ?? 9) - (GRADE_ORDER[b.gradeKey] ?? 9));
+}
+/** A88 view of one Koyambedu product: total stock + weighted landing cost of what is on the shelf. */
+async function productSnapshot(kbdId) {
+  const items = await _itemsForKbd(kbdId);
+  if (!items.length) return { available: 0, landing: null, provisional: false };
+  const lots = await A88Lot.find({ item: { $in: items.map(i => i._id) }, qtyLeft: { $gt: 0 } }).lean();
+  let v = 0, q = 0, prov = false;
+  for (const l of lots) { v += l.qtyLeft * landingOf(l); q += l.qtyLeft; if (!l.settled) prov = true; }
+  return { available: r4(items.reduce((s, i) => s + (i.stockQty || 0), 0)), landing: q > 0 ? r2(v / q) : null, provisional: prov };
+}
+/** Batch version of productSnapshot for the catalogue: Map(kbdProductId → { available, landing, provisional }). */
+async function snapshotsForProducts(kbdIds) {
+  const out = new Map(); const ids = [...new Set(kbdIds.map(String))];
+  if (!ids.length) return out;
+  const items = await A88Item.find({ product: { $in: ids } }).select('product stockQty').lean();
+  const byItem = new Map(items.map(i => [String(i._id), String(i.product)]));
+  for (const i of items) { const k = String(i.product); const o = out.get(k) || { available: 0, v: 0, q: 0, provisional: false }; o.available = r4(o.available + (i.stockQty || 0)); out.set(k, o); }
+  const lots = await A88Lot.find({ item: { $in: items.map(i => i._id) }, qtyLeft: { $gt: 0 } }).select('item qtyLeft buyRate overheadPerKg settled').lean();
+  for (const l of lots) { const o = out.get(byItem.get(String(l.item))); if (!o) continue; o.v += l.qtyLeft * landingOf(l); o.q += l.qtyLeft; if (!l.settled) o.provisional = true; }
+  for (const [k, o] of out) out.set(k, { available: o.available, landing: o.q > 0 ? r2(o.v / o.q) : null, provisional: o.provisional });
+  return out;
+}
+/**
+ * Owner asks A88 for stock → comes out of A88 (billed to the store at landing cost) and lands on the
+ * store shelf. Takes what A88 has up to `qty` (best grade first). Returns the qty actually supplied.
+ */
+async function supplyProductToStore({ storeId, expressProductId, qty, reason }) {
+  const ExpressProduct = require('../models/ExpressProduct');
+  const ExpressStoreProduct = require('../models/ExpressStoreProduct');
+  const ExpressStockLog = require('../models/ExpressStockLog');
+  const party = await linkedPartyForStore(storeId);
+  if (!party) throw new A88Error('This store is not connected to A88', 400);
+  const ep = await ExpressProduct.findById(expressProductId).select('koyambeduProduct name').lean();
+  if (!ep?.koyambeduProduct) throw new A88Error('This item is not stocked in A88', 400);
+  qty = Number(qty);
+  if (!(qty > 0)) throw new A88Error('Enter a quantity');
+  const items = await _itemsForKbd(ep.koyambeduProduct);
+  let need = qty; const requests = [];
+  for (const it of items) { if (need <= 1e-9) break; const q = Math.min(it.stockQty || 0, need); if (q > 1e-9) { requests.push({ item: it._id, qty: r4(q) }); need = r4(need - q); } }
+  if (!requests.length) throw new A88Error(`"${ep.name}" is out of stock in A88`, 409);
+  const supplied = r4(requests.reduce((s, r) => s + r.qty, 0));
+  await takeStock({ partyId: party._id, requests, type: 'transfer' });
+  const prev = (await ExpressStoreProduct.findOne({ store: storeId, product: expressProductId }).select('stockQty').lean())?.stockQty || 0;
+  const sp = await ExpressStoreProduct.findOneAndUpdate({ store: storeId, product: expressProductId },
+    { $inc: { stockQty: supplied }, $setOnInsert: { isAvailable: true } }, { new: true, upsert: true });
+  await ExpressStockLog.create({ store: storeId, product: expressProductId, type: 'addition', qty: supplied, previousQty: prev, newQty: sp.stockQty,
+    reason: reason || 'Supplied from A88', actorType: 'admin', actorName: 'A88', acknowledged: true }).catch(() => {});
+  return { supplied, short: r4(qty - supplied), stockQty: sp.stockQty };
+}
+/** After sales: top shelves back up to each item's refill level from A88 (best effort, never throws). */
+async function autoRefillStore(storeId, expressProductIds) {
+  try {
+    if (!(await linkedPartyForStore(storeId))) return;
+    const ExpressStoreProduct = require('../models/ExpressStoreProduct');
+    const sps = await ExpressStoreProduct.find({ store: storeId, product: { $in: expressProductIds }, autoRefillTo: { $gt: 0 } }).select('product stockQty autoRefillTo').lean();
+    for (const sp of sps) {
+      const gap = r4(sp.autoRefillTo - (sp.stockQty || 0));
+      if (gap > 0) await supplyProductToStore({ storeId, expressProductId: sp.product, qty: gap, reason: 'Auto refill from A88' }).catch(() => {});
+    }
+  } catch (e) { console.error('[a88] autoRefill', e.message); }
+}
+
 // ── Bills ────────────────────────────────────────────────────────────────────
 async function generateBills(date) {
   date = date || istDay();
@@ -338,6 +408,6 @@ async function generateBills(date) {
 
 module.exports = {
   A88Error, istDay, isDay, overheadPerKg, lotBuyRate, landingOf, planFifo, itemsForProduct,
-  landingCostMap, syncCatalog, ensureItem, recordPurchase, deletePurchase, settleDay, reopenDay,
+  landingCostMap, linkedPartyForStore, productSnapshot, snapshotsForProducts, supplyProductToStore, autoRefillStore, syncCatalog, ensureItem, recordPurchase, deletePurchase, settleDay, reopenDay,
   takeStock, reverseMovement, reverseForOrder, allocatePending, listPending, cancelBackorder, findStoreForPhone, takeForOrder, transferToExpress, generateBills,
 };

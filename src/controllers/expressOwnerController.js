@@ -60,16 +60,31 @@ const listCatalog = async (req, res) => {
     const out = await callAdmin(admin.adminListOnlineCatalog, { params: { storeId } });
     if (!out.body?.success) { console.error('[expressOwner.listCatalog] admin catalogue failed:', out.status, out.body?.message); return send(res, out); }
 
-    const sps = await ExpressStoreProduct.find({ store: storeId }).select('product isAvailable stockQty priceOverride pluOverride approval').lean();
+    const sps = await ExpressStoreProduct.find({ store: storeId }).select('product isAvailable stockQty priceOverride pluOverride approval costPrice marginMode marginValue autoRefillTo').lean();
     const sysPlu = Object.fromEntries((await ExpressProduct.find({ _id: { $in: sps.map(x => x.product) } }).select('plu').lean()).map(x => [String(x._id), x.plu ?? null]));
     const spByProduct = Object.fromEntries(sps.map((s) => [String(s.product), s]));
     const own = await ExpressProduct.find({ ownerStore: storeId }).select('_id').lean();
     const ownIds = new Set(own.map((p) => String(p._id)));
 
+    // A88-connected store: live A88 stock + landing cost per product
+    const a88 = require('../services/a88Service');
+    const linked = await a88.linkedPartyForStore(storeId);
+    const snaps = linked ? await a88.snapshotsForProducts((out.body.items || []).map(i => i.koyambeduProductId).filter(Boolean)) : new Map();
+
     const items = (out.body.items || []).map((it) => {
       const sp = it.productId ? spByProduct[String(it.productId)] : null;
+      const snap = linked && it.koyambeduProductId ? (snaps.get(String(it.koyambeduProductId)) || { available: 0, landing: null, provisional: false }) : null;
       return {
         ...it,
+        offlinePrice: sp?.priceOverride ?? null,
+        onlinePrice: it.price ?? null,
+        isOnline: !!it.isEnabled,
+        sellOffline: sp ? sp.isAvailable : false,
+        costPrice: sp?.costPrice ?? null,
+        marginMode: sp?.marginMode || 'percent',
+        marginValue: sp?.marginValue ?? null,
+        autoRefillTo: sp?.autoRefillTo ?? null,
+        a88: linked ? { linked: true, available: snap?.available || 0, landing: snap?.landing ?? null, provisional: !!snap?.provisional, notStocked: !it.koyambeduProductId } : { linked: false },
         inStore: !!sp,
         isAvailable: sp ? sp.isAvailable : false,
         sellingPrice: sp?.priceOverride ?? null,
@@ -82,7 +97,7 @@ const listCatalog = async (req, res) => {
         isOwn: !!(it.productId && ownIds.has(String(it.productId))),
       };
     });
-    res.json({ success: true, store: out.body.store, items });
+    res.json({ success: true, store: out.body.store, a88Linked: !!linked, items });
   } catch (err) {
     console.error('[expressOwner.listCatalog]', err);
     fail(res, 500, `Failed to load catalogue: ${err.message}`);
@@ -95,7 +110,12 @@ const listCatalog = async (req, res) => {
 const saveItem = async (req, res) => {
   try {
     const storeId = String(req.manager.store);
-    const { koyambeduProductId, expressProductId, price, mrp, isOnline, isAvailable, addStock, note } = req.body;
+    const { koyambeduProductId, expressProductId, price, mrp, isOnline, addStock, note } = req.body;
+    // Counter and online can be priced separately; `price` still sets both (older clients).
+    const offlinePriceIn = req.body.offlinePrice !== undefined ? req.body.offlinePrice : price;
+    const onlinePriceIn = req.body.onlinePrice !== undefined ? req.body.onlinePrice : (req.body.offlinePrice !== undefined ? undefined : price);
+    // sellOffline = sold at the counter/POS (same flag as isAvailable)
+    const isAvailable = req.body.sellOffline !== undefined ? req.body.sellOffline : req.body.isAvailable;
     if (!koyambeduProductId && !expressProductId) return fail(res, 400, 'Choose a product');
 
     let product;
@@ -116,11 +136,19 @@ const saveItem = async (req, res) => {
       if (Number.isFinite(c) && c >= 0) { product.procurementBaseCost = c; await product.save(); }
     }
 
-    const priceGiven = price !== undefined && price !== null && price !== '';
-    if (priceGiven && (!Number.isFinite(Number(price)) || Number(price) < 0)) return fail(res, 400, 'Enter a valid selling price');
+    const given = (v) => v !== undefined && v !== null && v !== '';
+    const priceGiven = given(offlinePriceIn);
+    const onlineGiven = given(onlinePriceIn);
+    for (const [v, label] of [[offlinePriceIn, 'counter price'], [onlinePriceIn, 'online price'], [req.body.costPrice, 'cost'], [req.body.marginValue, 'margin'], [req.body.autoRefillTo, 'refill level']]) {
+      if (given(v) && (!Number.isFinite(Number(v)) || Number(v) < 0)) return fail(res, 400, `Enter a valid ${label}`);
+    }
 
     const set = {};
-    if (priceGiven) set.priceOverride = Math.round(Number(price));
+    if (priceGiven) set.priceOverride = Math.round(Number(offlinePriceIn));
+    if (given(req.body.costPrice)) set.costPrice = Number(req.body.costPrice);
+    if (req.body.marginMode === 'percent' || req.body.marginMode === 'rupees') set.marginMode = req.body.marginMode;
+    if (given(req.body.marginValue)) set.marginValue = Number(req.body.marginValue);
+    if (req.body.autoRefillTo !== undefined) set.autoRefillTo = given(req.body.autoRefillTo) ? Number(req.body.autoRefillTo) : 0;
     if (isAvailable !== undefined) set.isAvailable = !!isAvailable;
     // New items start as 'pending' super-admin approval (kill-switch: Settings →
     // productApprovalRequired). Existing rows keep whatever status they have.
@@ -137,6 +165,9 @@ const saveItem = async (req, res) => {
     );
 
     const add = Number(addStock);
+    if (add > 0 && product.koyambeduProduct && await require('../services/a88Service').linkedPartyForStore(storeId)) {
+      return fail(res, 400, 'This store is connected to A88 — use "Get from A88" to add stock to Koyambedu items');
+    }
     if (addStock !== undefined && addStock !== '' && Number.isFinite(add) && add > 0) {
       const prev = sp.stockQty || 0;
       sp = await ExpressStoreProduct.findOneAndUpdate({ _id: sp._id }, { $inc: { stockQty: add } }, { new: true });
@@ -155,14 +186,14 @@ const saveItem = async (req, res) => {
     // Selling price is ONE price for online + offline. Always hand the
     // listing helper the effective price so it never falls back to its
     // default markup and overwrites the owner's price.
-    const effPrice = priceGiven ? price : (sp.priceOverride ?? undefined);
+    const effPrice = onlineGiven ? onlinePriceIn : (existingListing?.price ?? sp.priceOverride ?? undefined);
     if (isOnline !== undefined) {
       await admin.upsertOnlineListing(storeId, ref, { isEnabled: !!isOnline, price: effPrice, mrp }, null);
-    } else if (existingListing && (priceGiven || mrp !== undefined)) {
+    } else if (existingListing && (onlineGiven || mrp !== undefined)) {
       await admin.upsertOnlineListing(storeId, ref, { isEnabled: existingListing.isEnabled, price: effPrice, mrp }, null);
     }
 
-    await audit(req, 'owner.save-item', { productId: product._id, price: priceGiven ? Number(price) : undefined, isOnline, addStock: add || undefined });
+    await audit(req, 'owner.save-item', { productId: product._id, price: priceGiven ? Number(offlinePriceIn) : undefined, onlinePrice: onlineGiven ? Number(onlinePriceIn) : undefined, isOnline, addStock: add || undefined });
     sp = await ExpressStoreProduct.findById(sp._id).lean();
     res.json({ success: true, storeProduct: sp });
   } catch (err) {
@@ -719,8 +750,65 @@ const setItemPlu = async (req, res) => {
   }
 };
 
+// POST /owner/items/:productId/stock — one place for every stock movement at MY store.
+// body: { action: 'add' | 'set' | 'loss' | 'empty' | 'a88', qty, reason }
+//   add   +qty (manual receipt; for A88-connected stores only own products — Koyambedu items use 'a88')
+//   set   count correction to an exact quantity (lowering it is recorded as a loss)
+//   loss  wastage / spoilage / damage — reason required
+//   empty write the whole remaining stock off as a loss
+//   a88   pull qty from A88 (billed to this store at landing cost)
+const setItemStock = async (req, res) => {
+  try {
+    const storeId = String(req.manager.store);
+    const { action } = req.body;
+    const qty = Number(req.body.qty);
+    const reason = String(req.body.reason || '').trim().slice(0, 200);
+    const sp = await ExpressStoreProduct.findOne({ store: storeId, product: req.params.productId }).populate('product', 'koyambeduProduct name');
+    if (!sp) return fail(res, 404, 'This product is not in your store');
+    const prev = sp.stockQty || 0;
+    const a88 = require('../services/a88Service');
+    const linked = await a88.linkedPartyForStore(storeId);
+    const log = (type, q, newQty, why) => ExpressStockLog.create({
+      store: storeId, product: sp.product._id, type, qty: q, previousQty: prev, newQty, reason: why,
+      actorType: 'store_manager', actorName: req.manager.name, acknowledged: true });
+
+    if (action === 'a88') {
+      if (!linked) return fail(res, 400, 'This store is not connected to A88');
+      if (!(qty > 0)) return fail(res, 400, 'Enter a quantity');
+      const r = await a88.supplyProductToStore({ storeId, expressProductId: sp.product._id, qty, reason: reason || 'Requested from A88' });
+      return res.json({ success: true, stockQty: r.stockQty, supplied: r.supplied, short: r.short });
+    }
+    if (action === 'add') {
+      if (!(qty > 0)) return fail(res, 400, 'Enter a quantity greater than 0');
+      if (linked && sp.product.koyambeduProduct) return fail(res, 400, 'Connected to A88 — use "Get from A88" to add stock');
+      sp.stockQty = prev + qty; await sp.save();
+      await log('addition', qty, sp.stockQty, reason || 'Added by store owner');
+    } else if (action === 'set') {
+      if (!Number.isFinite(qty) || qty < 0) return fail(res, 400, 'Enter a valid quantity');
+      if (qty > prev && linked && sp.product.koyambeduProduct) return fail(res, 400, 'Connected to A88 — use "Get from A88" to add stock');
+      if (qty === prev) return res.json({ success: true, stockQty: prev });
+      if (qty < prev && !reason) return fail(res, 400, 'Give a reason for reducing stock (e.g. spoilage, count correction)');
+      sp.stockQty = qty; await sp.save();
+      await log(qty > prev ? 'addition' : 'loss', Math.abs(qty - prev), qty, reason || 'Stock count correction');
+    } else if (action === 'loss' || action === 'empty') {
+      if (!reason) return fail(res, 400, 'A reason is required to record a loss');
+      const lost = action === 'empty' ? prev : Math.min(qty, prev);
+      if (!(lost > 0)) return fail(res, 400, action === 'empty' ? 'There is no stock to empty' : 'Enter a loss quantity greater than 0');
+      sp.stockQty = Math.max(0, prev - lost); await sp.save();
+      await log('loss', lost, sp.stockQty, reason);
+    } else return fail(res, 400, 'Unknown stock action');
+
+    await audit(req, `owner.stock.${action}`, { productId: sp.product._id, qty: Number.isFinite(qty) ? qty : undefined, reason: reason || undefined });
+    res.json({ success: true, stockQty: sp.stockQty });
+  } catch (err) {
+    if (err?.status) return fail(res, err.status, err.message);
+    console.error('[expressOwner.setItemStock]', err);
+    fail(res, 500, 'Failed to update stock');
+  }
+};
+
 module.exports = {
-  setItemPlu,
+  setItemStock, setItemPlu,
   getGst, saveGst,
   getStoreSettings, updateMyDeliverySlots, updateMyDeliveryFee, toggleMyPause, toggleMyOnlineShop,
   adminListApprovals, adminDecideApprovals, adminSetApprovalRequired,

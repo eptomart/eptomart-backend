@@ -116,6 +116,7 @@ test('AP-26 owner catalogue exposes approval status + rejection reason', async (
   admin.adminListOnlineCatalog = async (r, res) => res.json({ success: true, store: { _id: 'S1' }, items: [{ productId: 'EP1', name: 'X' }, { productId: 'EP2', name: 'Y' }] });
   ExpressStoreProduct.find = () => chain([{ product: 'EP1', stockQty: 1, approval: { status: 'rejected', note: 'Too pricey' } }, { product: 'EP2', stockQty: 1 }]);
   require('../../src/models/ExpressProduct').find = () => chain([]);
+  require('../../src/models/A88').A88Store.findOne = () => chain(null); // store not connected to A88
   const res = fakeRes(); await owner.listCatalog(req(), res);
   const [a, b] = res.body.items; assert.equal(a.approvalStatus, 'rejected'); assert.equal(a.approvalNote, 'Too pricey'); assert.equal(b.approvalStatus, 'approved');
 });

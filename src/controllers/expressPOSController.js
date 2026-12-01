@@ -245,6 +245,8 @@ const completeBill = async (req, res) => {
       }
       deducted.push(item);
     }
+    // A88-connected store: top the shelf back up from A88 after the sale (background)
+    require('../services/a88Service').autoRefillStore(bill.store, bill.items.map(i => i.product)).catch(() => {});
 
     bill.status = 'completed';
     bill.paymentMethod = paymentMethod;

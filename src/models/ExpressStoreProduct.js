@@ -34,6 +34,14 @@ const expressStoreProductSchema = new mongoose.Schema({
   // Store owner's own POS code for this product at THIS store. Replaces the system-generated
   // ExpressProduct.plu here only (see effectivePlu). Omitted (never null) when not set.
   pluOverride: { type: Number, min: 1, max: 9999 },
+  // Owner pricing workbench (all optional; selling prices themselves stay priceOverride (counter) and the
+  // online listing price). Cost is the store's own buying price; for A88-linked stores the live A88
+  // landing cost is used instead. Margin is remembered only so the editor reopens as the owner left it.
+  costPrice:   { type: Number, min: 0 },
+  marginMode:  { type: String, enum: ['percent', 'rupees'] },
+  marginValue: { type: Number, min: 0 },
+  // A88-linked stores: after every sale the shelf is topped back up to this quantity from A88 (0/unset = off)
+  autoRefillTo: { type: Number, min: 0 },
   // Audit trail for the last ON/OFF flip (section 11 requires who/when)
   lastToggle: {
     isAvailable: { type: Boolean, default: null },

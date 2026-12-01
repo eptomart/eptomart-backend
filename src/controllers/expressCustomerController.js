@@ -1143,6 +1143,7 @@ async function confirmExpressPayment(order, { razorpayPaymentId, razorpaySignatu
       stockShortfall = true;
     }
   }
+  require('../services/a88Service').autoRefillStore(order.store, order.items.map(i => i.product)).catch(() => {});
   if (stockShortfall) {
     order.notes = (order.notes ? order.notes + ' | ' : '') + 'Stock shortfall at payment time — verify before fulfilling.';
     await order.save();

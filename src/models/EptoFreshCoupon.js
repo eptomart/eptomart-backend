@@ -22,6 +22,11 @@ const eptoFreshCouponSchema = new Schema({
 
   isActive:     { type: Boolean, default: true },
 
+  // Welcome offer: only valid on a customer's very first order, and (when isWelcomeOffer) advertised
+  // in the Home page banner. Only one active coupon should carry isWelcomeOffer at a time.
+  firstOrderOnly: { type: Boolean, default: false },
+  isWelcomeOffer: { type: Boolean, default: false },
+
   // Restrict to specific categories or sellers (EptoFresh legacy)
   categories:   [String],
   sellers:      [{ type: Schema.Types.ObjectId, ref: 'EptoFreshSeller' }],

@@ -30,7 +30,7 @@ const fail = (res, status, message) => res.status(status).json({ success: false,
  * Never throws — an invalid/expired code is silently ignored (0 discount)
  * so a stale code left over from a previous session can't block checkout.
  */
-const applyCoupon = async (couponCode, subtotal) => {
+const applyCoupon = async (couponCode, subtotal, userId) => {
   if (!couponCode) return { couponDiscount: 0, appliedCode: null };
   const coupon = await EptoFreshCoupon.findOne({
     code: String(couponCode).toUpperCase().trim(),
@@ -41,6 +41,10 @@ const applyCoupon = async (couponCode, subtotal) => {
   });
   const platformOk = !coupon || !coupon.platformRestriction || ['all', 'express'].includes(coupon.platformRestriction);
   if (!coupon || !platformOk || coupon.usedCount >= coupon.maxUsage || subtotal < coupon.minOrderValue) {
+    return { couponDiscount: 0, appliedCode: null };
+  }
+  // First-order-only (welcome) coupon: void if this customer already has a real Express order
+  if (coupon.firstOrderOnly && userId && await ExpressOrder.exists({ buyer: userId, orderStatus: { $nin: ['cancelled', 'payment_pending'] } })) {
     return { couponDiscount: 0, appliedCode: null };
   }
   let discount = coupon.discountType === 'flat'
@@ -965,7 +969,7 @@ async function priceCart(userId, deliveryAddress, couponCode) {
   const valueFee = computeDeliveryFee(roundedSubtotal, feeConfig);
   const distanceSurcharge = computeDistanceSurcharge(distKm, feeConfig);
   const deliveryFee = roundRupee(valueFee + distanceSurcharge);
-  const { couponDiscount, appliedCode } = await applyCoupon(couponCode, roundedSubtotal);
+  const { couponDiscount, appliedCode } = await applyCoupon(couponCode, roundedSubtotal, cart.user);
   // Flat platform fee — global, admin-set (0 disables it), charged to the
   // customer alongside the delivery fee rather than quietly folded into it,
   // so it's always shown as its own line item.

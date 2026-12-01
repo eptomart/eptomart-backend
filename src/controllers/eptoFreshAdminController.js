@@ -532,9 +532,11 @@ exports.createCoupon = async (req, res) => {
   const {
     code, description, discountType, discountValue, maxDiscount,
     minOrderValue, maxUsage, validFrom, validTo,
-    platformRestriction, assignedSellerId, assignedSellerName,
+    platformRestriction, assignedSellerId, assignedSellerName, firstOrderOnly, isWelcomeOffer,
   } = req.body;
+  if (isWelcomeOffer) await EptoFreshCoupon.updateMany({ isWelcomeOffer: true }, { $set: { isWelcomeOffer: false } });
   const coupon = new EptoFreshCoupon({
+    firstOrderOnly: !!(firstOrderOnly || isWelcomeOffer), isWelcomeOffer: !!isWelcomeOffer,
     code, description, discountType, discountValue, maxDiscount,
     minOrderValue, maxUsage, validFrom, validTo,
     isActive:           true,

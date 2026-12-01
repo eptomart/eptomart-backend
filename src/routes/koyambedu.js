@@ -111,6 +111,9 @@ router.put('/admin/customers/:userId/fee-discount',           protectSuperAdmin,
 // PUBLIC — no auth required
 // ══════════════════════════════════════════════
 router.get ('/categories',             ctrl.getCategories);
+// Public, cached daily rate list for the SEO page /koyambedu-rates
+router.get ('/public/welcome-offer',    require('../controllers/koyambeduRatesController').welcomeOffer);
+router.get ('/public/rates',           require('../controllers/koyambeduRatesController').publicRates);
 router.get ('/products',               ctrl.getProducts);
 router.get ('/products/featured',      ctrl.getFeaturedProducts);
 router.get ('/products/homepage',      ctrl.getHomepageProducts);

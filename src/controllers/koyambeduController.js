@@ -1188,7 +1188,9 @@ const placeOrder = async (req, res) => {
     });
     // Koyambedu: allow 'all' or 'koyambedu' platform coupons
     const koyPlatformOk = !coupon || !coupon.platformRestriction || ['all', 'koyambedu'].includes(coupon.platformRestriction);
-    if (coupon && koyPlatformOk && coupon.usedCount < coupon.maxUsage && subtotal >= coupon.minOrderValue) {
+    // First-order-only (welcome) coupons are void once the customer has any earlier real order
+    const firstOrderBlocked = !!(coupon?.firstOrderOnly && await KoyambeduOrder.exists({ buyer: req.user._id, orderStatus: { $nin: ['cancelled', 'payment_pending'] } }));
+    if (coupon && koyPlatformOk && !firstOrderBlocked && coupon.usedCount < coupon.maxUsage && subtotal >= coupon.minOrderValue) {
       if (coupon.discountType === 'flat') {
         couponDiscount = Math.min(coupon.discountValue, subtotal);
       } else {

@@ -257,6 +257,7 @@ Disallow: /eptofresh/seller
 Disallow: /uzhavar/my-orders
 Disallow: /fruitbaskets/checkout
 Disallow: /fruitbaskets/my-orders
+Allow: /api/koyambedu/public/
 Disallow: /api/
 Disallow: /login
 Disallow: /delete-account

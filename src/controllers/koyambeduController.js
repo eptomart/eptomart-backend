@@ -889,7 +889,13 @@ const clearCart = async (req, res) => {
 
 /** POST /api/koyambedu/orders — place order */
 const placeOrder = async (req, res) => {
-  const { shippingAddress, paymentMethod = 'razorpay', deliverySlot, deliverySlotKey, deliveryDate, notes, buyerLocation, couponCode, offers: pickedOffers } = req.body;
+  let { shippingAddress, paymentMethod = 'razorpay', deliverySlot, deliverySlotKey, deliveryDate, notes, buyerLocation, couponCode, offers: pickedOffers } = req.body;
+
+  // A88 super-store customer (mobile listed by Super Admin): no payment gateway; order is placed
+  // directly and stock is drawn from A88 inventory at landing cost (billed to the store later).
+  const a88Svc = require('../services/a88Service');
+  const a88Store = await a88Svc.findStoreForPhone(req.user.phone).catch(() => null);
+  if (a88Store) paymentMethod = 'a88_credit';
 
   // ── 1. Location mandatory ──────────────────────────────────
   if (!buyerLocation?.lat || !buyerLocation?.lng) {
@@ -1199,7 +1205,7 @@ const placeOrder = async (req, res) => {
   // Negative wallet → recover debt (add to total).
   let walletAdjustment = 0;
   let walletDoc = null;
-  try {
+  if (!a88Store) try {
     walletDoc = await KoyambeduWallet.findOne({ user: req.user._id });
     if (walletDoc && walletDoc.balance !== 0) {
       const baseTotal = parseFloat((subtotal + deliveryCharge + finalPlatformFee + packingCharge - couponDiscount).toFixed(2));
@@ -1288,7 +1294,7 @@ const placeOrder = async (req, res) => {
   // Description label used in timeline event
   const orderPlacedDesc = isWalletFull
     ? 'Order placed by customer (Wallet — full payment)'
-    : 'Order placed by customer (COD)';
+    : a88Store ? `Order placed for A88 store "${a88Store.name}" (billed to store, no online payment)` : 'Order placed by customer (COD)';
 
   const order = new KoyambeduOrder({
     buyer:        req.user._id,
@@ -1343,7 +1349,18 @@ const placeOrder = async (req, res) => {
   // Compute calculatedPricing using the service
   applyCalculation(order);
 
-  await order.save();
+  // A88: reduce inventory first (all-or-nothing). Short stock rejects the order before anything is saved.
+  let a88Move = null;
+  if (a88Store) {
+    try { a88Move = await a88Svc.takeForOrder(a88Store, order); }
+    catch (e) {
+      if (e instanceof a88Svc.A88Error) return res.status(e.status).json({ success: false, message: e.message });
+      throw e;
+    }
+  }
+  try { await order.save(); }
+  catch (e) { if (a88Move) await a88Svc.reverseMovement(a88Move._id).catch(() => {}); throw e; }
+  if (a88Move) require('../models/A88').A88Movement.updateOne({ _id: a88Move._id }, { orderId: order.orderId }).catch(() => {});
 
   if (!isRazorpay) {
     // ── COD / wallet_full: clear cart, increment coupon, deduct wallet, notify sellers ──

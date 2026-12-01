@@ -53,6 +53,8 @@ const protectSellerAdmin = [protect, async (req, res, next) => {
 // INVENTORY / PURCHASE / WASTAGE / PROFIT DASHBOARD — Super Admin only
 // ══════════════════════════════════════════════
 router.use('/inventory', koyambeduInventoryRoutes);
+// A88 super store (central inventory, landing cost, store bills) — Super Admin only
+router.use('/a88', require('./a88'));
 
 // ══════════════════════════════════════════════
 // COMBOS / FLASH SALE — settings (Super Admin) + public status

@@ -291,7 +291,7 @@ const koyambeduOrderSchema = new Schema({
   },
 
   // Payment
-  paymentMethod: { type: String, enum: ['razorpay','cod','upi','wallet_full'], default: 'razorpay' },
+  paymentMethod: { type: String, enum: ['razorpay','cod','upi','wallet_full','a88_credit'], default: 'razorpay' },
   paymentStatus: { type: String, enum: ['pending','paid','refunded','failed'], default: 'pending' },
   // Set for the fixed demo/review account (User.isDemoAccount) — see
   // createRazorpayOrder/verifyPayment below. Excluded from revenue reports.
@@ -550,5 +550,12 @@ koyambeduOrderSchema.index({ 'items.seller': 1 });
 koyambeduOrderSchema.index({ paymentStatus: 1 });
 koyambeduOrderSchema.index({ 'saReview.status': 1 });
 koyambeduOrderSchema.index({ 'adminApproval.status': 1 });
+
+// A88 super-store orders: a cancellation puts the stock back on the A88 shelf.
+koyambeduOrderSchema.post('save', function (doc) {
+  if (doc.paymentMethod === 'a88_credit' && doc.orderStatus === 'cancelled') {
+    require('../services/a88Service').reverseForOrder(doc._id).catch(e => console.error('[a88] restock failed', doc.orderId, e.message));
+  }
+});
 
 module.exports = mongoose.model('KoyambeduOrder', koyambeduOrderSchema);

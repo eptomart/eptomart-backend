@@ -1,0 +1,259 @@
+// ============================================
+// A88 SERVICE — central inventory, daily landing cost, stock-out and billing.
+// Pure helpers (top) are unit-tested without a database; DB functions below use them.
+// ============================================
+const { A88Item, A88Lot, A88Purchase, A88Settlement, A88Store, A88Movement, A88Bill } = require('../models/A88');
+
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const r4 = (n) => Math.round((Number(n) || 0) * 10000) / 10000;
+const GRADE_LABEL = { premium: 'Premium', mixed: 'Mixed', economy: 'Economy' };
+
+class A88Error extends Error { constructor(msg, status = 400) { super(msg); this.status = status; } }
+
+// IST calendar day (YYYY-MM-DD)
+const istDay = (d = new Date()) => new Date(d.getTime() + 330 * 60000).toISOString().slice(0, 10);
+const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
+
+// ── Pure helpers ─────────────────────────────────────────────────────────────
+/** Shared day expenses ÷ total kg purchased = overhead ₹ per kg (added to every graded kg). */
+function overheadPerKg({ loadman = 0, eb = 0, rent = 0, other = 0 }, totalKg) {
+  const totalExpense = r2((+loadman || 0) + (+eb || 0) + (+rent || 0) + (+other || 0));
+  if (!(totalKg > 0)) return { totalExpense, perKg: 0 };
+  return { totalExpense, perKg: r4(totalExpense / totalKg) };
+}
+/** Purchase cost is spread across the kg that survive grading (wastage is absorbed by good kg). */
+function lotBuyRate(totalCost, gradedKg) { return gradedKg > 0 ? r4(totalCost / gradedKg) : 0; }
+const landingOf = (lot) => r4((lot.buyRate || 0) + (lot.overheadPerKg || 0));
+/** Oldest lots first. Returns { take:[{lot,qty}], short } — short > 0 means not enough stock. */
+function planFifo(lots, qty) {
+  let need = qty; const take = [];
+  for (const lot of [...lots].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))) {
+    if (need <= 1e-9) break;
+    const q = Math.min(lot.qtyLeft, need);
+    if (q > 1e-9) { take.push({ lot, qty: r4(q) }); need = r4(need - q); }
+  }
+  return { take, short: need > 1e-9 ? r4(need) : 0 };
+}
+
+// ── Catalogue (inherits every Koyambedu product) ─────────────────────────────
+const itemsForProduct = (p) => {
+  const unit = p.stockUnit || p.unit || 'kg';
+  if (p.gradesEnabled && p.grades?.length) {
+    return p.grades.map(g => ({ gradeKey: g.gradeKey, name: `${p.name} (${g.gradeName || GRADE_LABEL[g.gradeKey] || g.gradeKey})`, unit }));
+  }
+  return [{ gradeKey: '', name: p.name, unit }];
+};
+async function syncCatalog() {
+  const KoyambeduProduct = require('../models/KoyambeduProduct');
+  const prods = await KoyambeduProduct.find({}).select('name unit stockUnit gradesEnabled grades').lean();
+  const ops = [];
+  for (const p of prods) for (const it of itemsForProduct(p)) {
+    ops.push({ updateOne: { filter: { product: p._id, gradeKey: it.gradeKey },
+      update: { $setOnInsert: { product: p._id, gradeKey: it.gradeKey, unit: it.unit, stockQty: 0 }, $set: { name: it.name } }, upsert: true } });
+  }
+  if (ops.length) await A88Item.bulkWrite(ops, { ordered: false });
+  return { products: prods.length, items: ops.length };
+}
+async function ensureItem(productId, gradeKey = '') {
+  let it = await A88Item.findOne({ product: productId, gradeKey });
+  if (it) return it;
+  await syncCatalog();
+  it = await A88Item.findOne({ product: productId, gradeKey });
+  return it;
+}
+
+// ── Daily purchase ───────────────────────────────────────────────────────────
+async function assertDayOpen(date) {
+  if (await A88Settlement.exists({ date })) throw new A88Error(`${date} is already settled. Purchases for a settled day can't be changed.`, 409);
+}
+async function recordPurchase({ date, productId, rate, purchasedQty, weightBefore, grades, note, userId }) {
+  date = date || istDay();
+  if (!isDay(date)) throw new A88Error('Invalid date');
+  await assertDayOpen(date);
+  const KoyambeduProduct = require('../models/KoyambeduProduct');
+  const prod = await KoyambeduProduct.findById(productId).select('name unit stockUnit gradesEnabled grades').lean();
+  if (!prod) throw new A88Error('Product not found', 404);
+  rate = Number(rate); weightBefore = Number(weightBefore); purchasedQty = Number(purchasedQty ?? weightBefore);
+  if (!(rate >= 0) || !(weightBefore > 0)) throw new A88Error('Enter the rate and the weight before grading');
+  let gl = (Array.isArray(grades) ? grades : []).map(g => ({ gradeKey: g.gradeKey || '', weightAfter: Number(g.weightAfter) })).filter(g => g.weightAfter > 0);
+  if (!gl.length) gl = [{ gradeKey: itemsForProduct(prod)[0].gradeKey, weightAfter: weightBefore }]; // ungraded: whole lot
+  const gradedKg = r4(gl.reduce((s, g) => s + g.weightAfter, 0));
+  if (gradedKg > weightBefore + 0.001) throw new A88Error(`Weight after grading (${gradedKg} kg) can't be more than before grading (${weightBefore} kg)`);
+  const valid = new Set(itemsForProduct(prod).map(i => i.gradeKey));
+  for (const g of gl) if (!valid.has(g.gradeKey)) throw new A88Error(`Grade "${g.gradeKey}" is not set up for ${prod.name}`);
+
+  const totalCost = r2(rate * weightBefore);
+  const buyRate = lotBuyRate(totalCost, gradedKg);
+  const purchase = new A88Purchase({ date, product: prod._id, name: prod.name, unit: prod.stockUnit || prod.unit || 'kg',
+    purchasedQty, weightBefore, rate, totalCost, note, enteredBy: userId, lines: [] });
+  for (const g of gl) {
+    const item = await ensureItem(prod._id, g.gradeKey);
+    if (!item) throw new A88Error('Could not create inventory item');
+    const lot = await A88Lot.create({ item: item._id, purchase: purchase._id, date, qtyIn: g.weightAfter, qtyLeft: g.weightAfter, buyRate });
+    await A88Item.updateOne({ _id: item._id }, { $inc: { stockQty: g.weightAfter } });
+    purchase.lines.push({ item: item._id, gradeKey: g.gradeKey, weightAfter: g.weightAfter, lot: lot._id });
+  }
+  await purchase.save();
+  return purchase;
+}
+async function deletePurchase(id) {
+  const p = await A88Purchase.findById(id);
+  if (!p) throw new A88Error('Purchase not found', 404);
+  await assertDayOpen(p.date);
+  const lots = await A88Lot.find({ _id: { $in: p.lines.map(l => l.lot) } });
+  if (lots.some(l => l.qtyLeft < l.qtyIn - 1e-9)) throw new A88Error('Part of this purchase has already been sold or transferred');
+  for (const l of lots) await A88Item.updateOne({ _id: l.item }, { $inc: { stockQty: -l.qtyIn } });
+  await A88Lot.deleteMany({ _id: { $in: lots.map(l => l._id) } });
+  await p.deleteOne();
+}
+
+// ── Daily settlement → landing cost ──────────────────────────────────────────
+async function settleDay({ date, loadman, eb, rent, other, userId }) {
+  date = date || istDay();
+  if (!isDay(date)) throw new A88Error('Invalid date');
+  if (await A88Bill.exists({ date })) throw new A88Error('Bills are already generated for this day, so expenses are locked.', 409);
+  const purchases = await A88Purchase.find({ date }).select('weightBefore').lean();
+  const totalKg = r4(purchases.reduce((s, p) => s + p.weightBefore, 0));
+  if (!(totalKg > 0)) throw new A88Error('No purchases entered for this day');
+  const exp = { loadman: +loadman || 0, eb: +eb || 0, rent: +rent || 0, other: +other || 0 };
+  const { totalExpense, perKg } = overheadPerKg(exp, totalKg);
+  await A88Lot.updateMany({ date }, { $set: { overheadPerKg: perKg, settled: true } });
+  return A88Settlement.findOneAndUpdate({ date }, { $set: { ...exp, totalExpense, totalKg, perKg, settledAt: new Date(), settledBy: userId } }, { upsert: true, new: true });
+}
+/** Re-open a settled day (only while no bill has been raised). */
+async function reopenDay(date) {
+  if (await A88Bill.exists({ date })) throw new A88Error('Bills already generated for this day', 409);
+  await A88Lot.updateMany({ date }, { $set: { overheadPerKg: 0, settled: false } });
+  await A88Settlement.deleteOne({ date });
+}
+
+// ── Stock-out (orders & transfers) ───────────────────────────────────────────
+async function _deduct(item, qty, done) {
+  const lots = await A88Lot.find({ item: item._id, qtyLeft: { $gt: 0 } }).lean();
+  const { take, short } = planFifo(lots, qty);
+  if (short > 0) throw new A88Error(`Not enough A88 stock for ${item.name}: need ${qty} ${item.unit}, available ${r4(qty - short)}`, 409);
+  const used = [];
+  for (const t of take) {
+    const ok = await A88Lot.findOneAndUpdate({ _id: t.lot._id, qtyLeft: { $gte: t.qty } }, { $inc: { qtyLeft: -t.qty } });
+    if (!ok) throw new A88Error(`Stock for ${item.name} just changed, please retry`, 409);
+    used.push({ lot: t.lot._id, qty: t.qty }); done.push({ lot: t.lot._id, qty: t.qty, item: item._id });
+  }
+  await A88Item.updateOne({ _id: item._id }, { $inc: { stockQty: -qty } });
+  done.push({ itemOnly: item._id, qty });
+  return used;
+}
+async function _undo(done) {
+  for (const d of done) {
+    if (d.itemOnly) await A88Item.updateOne({ _id: d.itemOnly }, { $inc: { stockQty: d.qty } });
+    else await A88Lot.updateOne({ _id: d.lot }, { $inc: { qtyLeft: d.qty } });
+  }
+}
+/**
+ * Take stock for a party. requests: [{ product, gradeKey, qty }] or [{ item, qty }].
+ * All-or-nothing: if any line is short, nothing is deducted.
+ */
+async function takeStock({ partyId, requests, type, order, orderId, date }) {
+  const done = []; const lines = [];
+  try {
+    for (const rq of requests) {
+      const qty = Number(rq.qty);
+      if (!(qty > 0)) continue;
+      const item = rq.item ? await A88Item.findById(rq.item) : await ensureItem(rq.product, rq.gradeKey || '');
+      if (!item) throw new A88Error('Item is not in A88 inventory', 404);
+      const lots = await _deduct(item, qty, done);
+      lines.push({ item: item._id, name: item.name, unit: item.unit, qty, lots });
+    }
+    if (!lines.length) throw new A88Error('Nothing to take');
+    return await A88Movement.create({ date: date || istDay(), type, party: partyId, order: order || null, orderId, lines });
+  } catch (e) { await _undo(done); throw e; }
+}
+/** Give stock back (cancelled order). */
+async function reverseMovement(movementId) {
+  const m = await A88Movement.findById(movementId);
+  if (!m || m.reversed) return null;
+  if (m.billed) throw new A88Error('Already billed — can\'t reverse', 409);
+  for (const l of m.lines) {
+    for (const u of l.lots) await A88Lot.updateOne({ _id: u.lot }, { $inc: { qtyLeft: u.qty } });
+    await A88Item.updateOne({ _id: l.item }, { $inc: { stockQty: l.qty } });
+  }
+  m.reversed = true; await m.save();
+  return m;
+}
+
+/** Cancelled A88 order → stock goes back to the shelf (no-op if already billed/reversed). */
+async function reverseForOrder(orderId) {
+  const m = await A88Movement.findOne({ order: orderId, type: 'order', reversed: false });
+  if (m) await reverseMovement(m._id);
+}
+
+/** Koyambedu Daily order from a listed mobile → no gateway, A88 stock reduced. null if not an A88 customer. */
+async function findStoreForPhone(phone) {
+  const p = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (!p) return null;
+  return A88Store.findOne({ kind: 'koyambedu', isActive: true, mobiles: p }).lean();
+}
+async function takeForOrder(store, order) {
+  const requests = order.items.map(it => ({ product: it.product, gradeKey: it.gradeKey || '', qty: it.confirmedQty || it.orderedQty || it.quantity }));
+  return takeStock({ partyId: store._id, requests, type: 'order', order: order._id, orderId: order.orderId });
+}
+
+/** Express store linked to A88 draws stock into its own store stock (POS sells from it). */
+async function transferToExpress({ partyId, lines, date }) {
+  const party = await A88Store.findById(partyId).lean();
+  if (!party || party.kind !== 'express' || !party.expressStore) throw new A88Error('Not an Express super store', 400);
+  const ExpressProduct = require('../models/ExpressProduct');
+  const ExpressStoreProduct = require('../models/ExpressStoreProduct');
+  const items = await A88Item.find({ _id: { $in: lines.map(l => l.item) } }).lean();
+  const map = new Map();
+  for (const it of items) {
+    const ep = await ExpressProduct.findOne({ koyambeduProduct: it.product }).select('_id').lean();
+    if (!ep) throw new A88Error(`"${it.name}" is not listed in Express yet`, 400);
+    map.set(String(it._id), ep._id);
+  }
+  const mv = await takeStock({ partyId, requests: lines.map(l => ({ item: l.item, qty: l.qty })), type: 'transfer', date });
+  try {
+    for (const l of lines) {
+      await ExpressStoreProduct.updateOne({ store: party.expressStore, product: map.get(String(l.item)) },
+        { $inc: { stockQty: Number(l.qty) }, $setOnInsert: { isAvailable: true } }, { upsert: true });
+    }
+  } catch (e) { await reverseMovement(mv._id); throw e; }
+  return mv;
+}
+
+// ── Bills ────────────────────────────────────────────────────────────────────
+async function generateBills(date) {
+  date = date || istDay();
+  if (!(await A88Settlement.exists({ date }))) throw new A88Error('Enter and save the day\'s expenses first');
+  const moves = await A88Movement.find({ billed: false, reversed: false, date: { $lte: date } }).lean();
+  const lotIds = [...new Set(moves.flatMap(m => m.lines.flatMap(l => l.lots.map(u => String(u.lot)))))];
+  const lots = await A88Lot.find({ _id: { $in: lotIds } }).lean();
+  const lotMap = new Map(lots.map(l => [String(l._id), l]));
+  const byParty = new Map(); const skipped = [];
+  for (const m of moves) {
+    if (m.lines.some(l => l.lots.some(u => !lotMap.get(String(u.lot))?.settled))) { skipped.push(m.orderId || String(m._id)); continue; }
+    const k = String(m.party); if (!byParty.has(k)) byParty.set(k, []); byParty.get(k).push(m);
+  }
+  const bills = [];
+  for (const [pid, ms] of byParty) {
+    const party = await A88Store.findById(pid).lean();
+    const agg = new Map();
+    for (const m of ms) for (const l of m.lines) {
+      const a = agg.get(String(l.item)) || { name: l.name, unit: l.unit, qty: 0, amount: 0 };
+      for (const u of l.lots) { a.qty += u.qty; a.amount += u.qty * landingOf(lotMap.get(String(u.lot))); }
+      agg.set(String(l.item), a);
+    }
+    const lines = [...agg.values()].map(a => ({ name: a.name, unit: a.unit, qty: r4(a.qty), rate: r2(a.amount / a.qty), amount: r2(a.amount) }));
+    const total = r2(lines.reduce((s, l) => s + l.amount, 0));
+    const seq = (await A88Bill.countDocuments({ date })) + 1;
+    const bill = await A88Bill.create({ billNo: `A88-${date.replace(/-/g, '')}-${String(seq).padStart(2, '0')}`, date, party: pid, partyName: party?.name || '', lines, total });
+    await A88Movement.updateMany({ _id: { $in: ms.map(m => m._id) } }, { $set: { billed: true, bill: bill._id } });
+    bills.push(bill);
+  }
+  return { bills, skipped };
+}
+
+module.exports = {
+  A88Error, istDay, isDay, overheadPerKg, lotBuyRate, landingOf, planFifo, itemsForProduct,
+  syncCatalog, ensureItem, recordPurchase, deletePurchase, settleDay, reopenDay,
+  takeStock, reverseMovement, reverseForOrder, findStoreForPhone, takeForOrder, transferToExpress, generateBills,
+};

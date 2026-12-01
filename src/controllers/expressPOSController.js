@@ -251,7 +251,7 @@ const completeBill = async (req, res) => {
     }
     // A88-connected store: top the shelf back up from A88 after the sale (background)
     require('../services/a88Service').autoRefillStore(bill.store, bill.items.map(i => i.product)).catch(() => {});
-    require('../utils/ttlCache').clear(`express:cat:${bill.store}`);
+    require('../utils/ttlCache').invalidate(`express:cat:${bill.store}`);
 
     bill.status = 'completed';
     bill.paymentMethod = paymentMethod;

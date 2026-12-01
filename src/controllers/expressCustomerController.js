@@ -503,17 +503,36 @@ const _getOnlineCatalogueUncached = async (req, res) => {
   }
 };
 
-// Public catalogue is read on every shop open; build it once per few seconds per store
-// (stock changes clear it immediately via clearCatalogueCache, see sales/owner edits).
-const { memo: ttlMemo, clear: ttlClear } = require('../utils/ttlCache');
-const clearCatalogueCache = (storeId) => ttlClear(`express:cat:${storeId}`);
+// Public catalogue is read on every shop open. Served stale-while-revalidate: customers get the last
+// build instantly (fresh for 20s, usable up to 10 min) while a refresh runs behind the scenes, and a
+// background warmer keeps recently-opened stores fresh. Sales / owner edits just mark it stale.
+const { swr: ttlSwr, invalidate: ttlInvalidate } = require('../utils/ttlCache');
+const clearCatalogueCache = (storeId) => ttlInvalidate(`express:cat:${storeId}`);
+const _recentStores = new Map(); // storeId -> last requested ms
+let _warmer = null;
+function _buildCatalogue(req) {
+  return new Promise((resolve, reject) => {
+    const cap = { code: 200, status(c) { cap.code = c; return cap; },
+      json(b) { if (cap.code === 200 && b?.success) resolve(b); else reject(Object.assign(new Error('not cacheable'), { cap: { code: cap.code, body: b } })); } };
+    _getOnlineCatalogueUncached(req, cap).catch(reject);
+  });
+}
+function _startCatalogueWarmer() {
+  if (_warmer || process.env.NODE_ENV === 'test') return;
+  _warmer = setInterval(() => {
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    for (const [storeId, at] of _recentStores) {
+      if (at < cutoff) { _recentStores.delete(storeId); continue; }
+      ttlSwr(`express:cat:${storeId}`, 0, 10 * 60 * 1000, () => _buildCatalogue({ params: { storeId } })).catch(() => {});
+    }
+  }, 15000);
+  _warmer.unref?.();
+}
 const getOnlineCatalogue = async (req, res) => {
   try {
-    const body = await ttlMemo(`express:cat:${req.params.storeId}`, 8000, () => new Promise((resolve, reject) => {
-      const cap = { code: 200, status(c) { cap.code = c; return cap; },
-        json(b) { if (cap.code === 200 && b?.success) resolve(b); else reject(Object.assign(new Error('not cacheable'), { cap: { code: cap.code, body: b } })); } };
-      _getOnlineCatalogueUncached(req, cap).catch(reject);
-    }));
+    const { storeId } = req.params;
+    _recentStores.set(String(storeId), Date.now()); _startCatalogueWarmer();
+    const body = await ttlSwr(`express:cat:${storeId}`, 20000, 10 * 60 * 1000, () => _buildCatalogue(req));
     res.json(body);
   } catch (e) {
     if (e.cap) return res.status(e.cap.code).json(e.cap.body);

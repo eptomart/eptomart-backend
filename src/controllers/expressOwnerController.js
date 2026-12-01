@@ -45,7 +45,7 @@ function callAdmin(fn, { query = {}, params = {}, body = {}, user = null } = {})
 const send = (res, out) => res.status(out.status).json(out.body);
 
 async function audit(req, action, meta = {}) {
-  try { require('../utils/ttlCache').clear(`express:cat:${req.manager?.store}`); } catch { /* ignore */ }
+  try { require('../utils/ttlCache').invalidate(`express:cat:${req.manager?.store}`); } catch { /* ignore */ }
   try { await ExpressAuditLog.create({ actorType: 'store_manager', actorName: req.manager.name, action, store: req.manager.store, meta }); } catch (_) { /* never break the request */ }
 }
 

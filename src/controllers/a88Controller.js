@@ -62,7 +62,9 @@ const cleanMobiles = (arr) => [...new Set((Array.isArray(arr) ? arr : String(arr
 exports.listStores = wrap(async (req, res) => {
   res.json({ success: true, stores: await A88Store.find({}).populate('expressStore', 'name').sort({ name: 1 }).lean() });
 });
+const _dropLinkCache = () => require('../utils/ttlCache').clear('a88:link:');
 exports.createStore = wrap(async (req, res) => {
+  _dropLinkCache();
   const { name, kind = 'koyambedu', expressStore } = req.body;
   if (!String(name || '').trim()) return res.status(400).json({ success: false, message: 'Name is required' });
   if (kind === 'express' && !expressStore) return res.status(400).json({ success: false, message: 'Pick the Express store to connect' });
@@ -75,6 +77,7 @@ exports.createStore = wrap(async (req, res) => {
   res.status(201).json({ success: true, store: s });
 });
 exports.updateStore = wrap(async (req, res) => {
+  _dropLinkCache();
   const s = await A88Store.findById(req.params.id);
   if (!s) return res.status(404).json({ success: false, message: 'Not found' });
   if (req.body.name !== undefined) s.name = String(req.body.name).trim() || s.name;

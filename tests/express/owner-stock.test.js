@@ -10,6 +10,7 @@ const owner = require('../../src/controllers/expressOwnerController');
 
 let sp, logs, linked;
 const setup = ({ stock = 10, kbd = null, isLinked = false } = {}) => {
+  require('../../src/utils/ttlCache').clear('a88:link:');
   logs = []; linked = isLinked;
   sp = { stockQty: stock, product: { _id: 'p1', name: 'Tomato', koyambeduProduct: kbd }, save: async function () { return this; } };
   SP.findOne = () => chain(sp);

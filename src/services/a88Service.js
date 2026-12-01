@@ -306,8 +306,10 @@ async function landingCostMap(cycle, productKeys) {
 
 // ── Express store ↔ A88 (owner-driven supply, price from landing cost, auto-refill) ──
 const GRADE_ORDER = { premium: 0, mixed: 1, economy: 2, '': 3 };
+const { memo: _memo, clear: _clear } = require('../utils/ttlCache');
 async function linkedPartyForStore(storeId) {
-  return A88Store.findOne({ kind: 'express', isActive: true, expressStore: storeId }).lean();
+  // Looked up on every shop/POS/cart call, but changes rarely → cached for 60 s (cleared when stores change)
+  return _memo(`a88:link:${storeId}`, 60000, () => A88Store.findOne({ kind: 'express', isActive: true, expressStore: storeId }).lean());
 }
 async function _itemsForKbd(kbdId) {
   const items = await A88Item.find({ product: kbdId }).lean();

@@ -94,6 +94,7 @@ async function recordPurchase({ date, productId, rate, purchasedQty, weightBefor
     purchase.lines.push({ item: item._id, gradeKey: g.gradeKey, weightAfter: g.weightAfter, lot: lot._id });
   }
   await purchase.save();
+  await allocatePending().catch(e => console.error('[a88] allocatePending', e.message));
   return purchase;
 }
 async function deletePurchase(id) {
@@ -128,19 +129,19 @@ async function reopenDay(date) {
 }
 
 // ── Stock-out (orders & transfers) ───────────────────────────────────────────
-async function _deduct(item, qty, done) {
+async function _deduct(item, qty, done, allowShort = false) {
   const lots = await A88Lot.find({ item: item._id, qtyLeft: { $gt: 0 } }).lean();
   const { take, short } = planFifo(lots, qty);
-  if (short > 0) throw new A88Error(`Not enough A88 stock for ${item.name}: need ${qty} ${item.unit}, available ${r4(qty - short)}`, 409);
+  if (short > 0 && !allowShort) throw new A88Error(`Not enough A88 stock for ${item.name}: need ${qty} ${item.unit}, available ${r4(qty - short)}`, 409);
   const used = [];
   for (const t of take) {
     const ok = await A88Lot.findOneAndUpdate({ _id: t.lot._id, qtyLeft: { $gte: t.qty } }, { $inc: { qtyLeft: -t.qty } });
     if (!ok) throw new A88Error(`Stock for ${item.name} just changed, please retry`, 409);
     used.push({ lot: t.lot._id, qty: t.qty }); done.push({ lot: t.lot._id, qty: t.qty, item: item._id });
   }
-  await A88Item.updateOne({ _id: item._id }, { $inc: { stockQty: -qty } });
-  done.push({ itemOnly: item._id, qty });
-  return used;
+  const taken = r4(qty - short);
+  if (taken > 0) { await A88Item.updateOne({ _id: item._id }, { $inc: { stockQty: -taken } }); done.push({ itemOnly: item._id, qty: taken }); }
+  return { used, taken, short: r4(short) };
 }
 async function _undo(done) {
   for (const d of done) {
@@ -152,7 +153,7 @@ async function _undo(done) {
  * Take stock for a party. requests: [{ product, gradeKey, qty }] or [{ item, qty }].
  * All-or-nothing: if any line is short, nothing is deducted.
  */
-async function takeStock({ partyId, requests, type, order, orderId, date }) {
+async function takeStock({ partyId, requests, type, order, orderId, date, allowShort = false }) {
   const done = []; const lines = [];
   try {
     for (const rq of requests) {
@@ -160,11 +161,11 @@ async function takeStock({ partyId, requests, type, order, orderId, date }) {
       if (!(qty > 0)) continue;
       const item = rq.item ? await A88Item.findById(rq.item) : await ensureItem(rq.product, rq.gradeKey || '');
       if (!item) throw new A88Error('Item is not in A88 inventory', 404);
-      const lots = await _deduct(item, qty, done);
-      lines.push({ item: item._id, name: item.name, unit: item.unit, qty, lots });
+      const r = await _deduct(item, qty, done, allowShort);
+      lines.push({ item: item._id, name: item.name, unit: item.unit, qty, taken: r.taken, short: r.short, lots: r.used });
     }
     if (!lines.length) throw new A88Error('Nothing to take');
-    return await A88Movement.create({ date: date || istDay(), type, party: partyId, order: order || null, orderId, lines });
+    return await A88Movement.create({ date: date || istDay(), type, party: partyId, order: order || null, orderId, lines, pendingRefill: lines.some(l => l.short > 0) });
   } catch (e) { await _undo(done); throw e; }
 }
 /** Give stock back (cancelled order). */
@@ -174,10 +175,66 @@ async function reverseMovement(movementId) {
   if (m.billed) throw new A88Error('Already billed — can\'t reverse', 409);
   for (const l of m.lines) {
     for (const u of l.lots) await A88Lot.updateOne({ _id: u.lot }, { $inc: { qtyLeft: u.qty } });
-    await A88Item.updateOne({ _id: l.item }, { $inc: { stockQty: l.qty } });
+    const back = l.taken ?? l.qty;
+    if (back > 0) await A88Item.updateOne({ _id: l.item }, { $inc: { stockQty: back } });
   }
-  m.reversed = true; await m.save();
+  m.reversed = true; m.pendingRefill = false; await m.save();
   return m;
+}
+
+/** After a refill: give waiting orders their stock, oldest order first. */
+async function allocatePending() {
+  const moves = await A88Movement.find({ pendingRefill: true, reversed: false }).sort({ createdAt: 1 });
+  let filled = 0;
+  for (const m of moves) {
+    for (const l of m.lines) {
+      if (!(l.short > 0)) continue;
+      const lots = await A88Lot.find({ item: l.item, qtyLeft: { $gt: 0 } }).lean();
+      const { take } = planFifo(lots, l.short);
+      let got = 0;
+      for (const t of take) {
+        const ok = await A88Lot.findOneAndUpdate({ _id: t.lot._id, qtyLeft: { $gte: t.qty } }, { $inc: { qtyLeft: -t.qty } });
+        if (!ok) continue;
+        const ex = l.lots.find(u => String(u.lot) === String(t.lot._id));
+        if (ex) ex.qty = r4(ex.qty + t.qty); else l.lots.push({ lot: t.lot._id, qty: t.qty });
+        got = r4(got + t.qty);
+      }
+      if (got > 0) {
+        await A88Item.updateOne({ _id: l.item }, { $inc: { stockQty: -got } });
+        l.taken = r4((l.taken || 0) + got); l.short = r4(l.short - got); filled++;
+      }
+    }
+    m.pendingRefill = m.lines.some(l => l.short > 0.0001);
+    await m.save();
+  }
+  return filled;
+}
+/** Orders waiting for stock + total shortage per item. */
+async function listPending() {
+  const moves = await A88Movement.find({ pendingRefill: true, reversed: false }).populate('party', 'name').sort({ createdAt: 1 }).lean();
+  const need = new Map();
+  for (const m of moves) for (const l of m.lines) if (l.short > 0) {
+    const n = need.get(String(l.item)) || { item: l.item, name: l.name, unit: l.unit, short: 0 }; n.short = r4(n.short + l.short); need.set(String(l.item), n);
+  }
+  return { moves, need: [...need.values()].sort((a, b) => a.name.localeCompare(b.name)) };
+}
+/** Cancel an order that is still waiting for stock — a reason is mandatory. */
+async function cancelBackorder(movementId, reason) {
+  reason = String(reason || '').trim();
+  if (reason.length < 3) throw new A88Error('Please give a reason for cancelling');
+  const m = await A88Movement.findById(movementId);
+  if (!m || m.reversed) throw new A88Error('Not found', 404);
+  await reverseMovement(m._id);
+  await A88Movement.updateOne({ _id: m._id }, { $set: { cancelReason: reason } });
+  if (m.order) {
+    const KoyambeduOrder = require('../models/KoyambeduOrder');
+    const o = await KoyambeduOrder.findById(m.order);
+    if (o && !['cancelled', 'delivered', 'dispatched'].includes(o.orderStatus)) {
+      o.orderStatus = 'cancelled'; o.cancelReason = `A88 stock unavailable: ${reason}`;
+      o.timeline.push({ event: 'cancelled', description: `Cancelled — A88 stock unavailable (${reason})`, actor: { role: 'admin', name: 'Super Admin' }, timestamp: new Date() });
+      await o.save();
+    }
+  }
 }
 
 /** Cancelled A88 order → stock goes back to the shelf (no-op if already billed/reversed). */
@@ -194,7 +251,7 @@ async function findStoreForPhone(phone) {
 }
 async function takeForOrder(store, order) {
   const requests = order.items.map(it => ({ product: it.product, gradeKey: it.gradeKey || '', qty: it.confirmedQty || it.orderedQty || it.quantity }));
-  return takeStock({ partyId: store._id, requests, type: 'order', order: order._id, orderId: order.orderId });
+  return takeStock({ partyId: store._id, requests, type: 'order', order: order._id, orderId: order.orderId, allowShort: true });
 }
 
 /** Express store linked to A88 draws stock into its own store stock (POS sells from it). */
@@ -230,7 +287,7 @@ async function generateBills(date) {
   const lotMap = new Map(lots.map(l => [String(l._id), l]));
   const byParty = new Map(); const skipped = [];
   for (const m of moves) {
-    if (m.lines.some(l => l.lots.some(u => !lotMap.get(String(u.lot))?.settled))) { skipped.push(m.orderId || String(m._id)); continue; }
+    if (m.pendingRefill || m.lines.some(l => l.lots.some(u => !lotMap.get(String(u.lot))?.settled))) { skipped.push(m.orderId || String(m._id)); continue; }
     const k = String(m.party); if (!byParty.has(k)) byParty.set(k, []); byParty.get(k).push(m);
   }
   const bills = [];
@@ -255,5 +312,5 @@ async function generateBills(date) {
 module.exports = {
   A88Error, istDay, isDay, overheadPerKg, lotBuyRate, landingOf, planFifo, itemsForProduct,
   syncCatalog, ensureItem, recordPurchase, deletePurchase, settleDay, reopenDay,
-  takeStock, reverseMovement, reverseForOrder, findStoreForPhone, takeForOrder, transferToExpress, generateBills,
+  takeStock, reverseMovement, reverseForOrder, allocatePending, listPending, cancelBackorder, findStoreForPhone, takeForOrder, transferToExpress, generateBills,
 };

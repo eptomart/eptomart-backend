@@ -27,4 +27,6 @@ router.post('/bills/generate', c.generateBills);
 router.get('/bills', c.listBills);
 router.patch('/bills/:id/settle', c.settleBill);
 router.get('/movements', c.listMovements);
+router.get('/pending', c.pending);
+router.post('/pending/:id/cancel', c.cancelPending);
 module.exports = router;

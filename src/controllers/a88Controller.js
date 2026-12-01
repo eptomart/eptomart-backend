@@ -118,3 +118,7 @@ exports.listMovements = wrap(async (req, res) => {
   const f = {}; if (req.query.date) f.date = req.query.date;
   res.json({ success: true, movements: await A88Movement.find(f).populate('party', 'name kind').sort({ createdAt: -1 }).limit(200).lean() });
 });
+
+// Orders waiting for A88 stock (refill via a purchase, or cancel with a reason)
+exports.pending = wrap(async (req, res) => res.json({ success: true, ...(await svc.listPending()) }));
+exports.cancelPending = wrap(async (req, res) => { await svc.cancelBackorder(req.params.id, req.body.reason); res.json({ success: true }); });

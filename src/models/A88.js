@@ -86,8 +86,12 @@ const movementSchema = new Schema({
   lines: [{
     item: { type: Schema.Types.ObjectId, ref: 'A88Item' },
     name: String, unit: String, qty: Number,
+    taken: Number,                       // actually drawn from stock (qty − short)
+    short: { type: Number, default: 0 }, // waiting for A88 to be refilled
     lots: [{ lot: { type: Schema.Types.ObjectId, ref: 'A88Lot' }, qty: Number }],
   }],
+  pendingRefill: { type: Boolean, default: false, index: true }, // some qty is waiting for stock
+  cancelReason:  String,
   billed:  { type: Boolean, default: false, index: true },
   bill:    { type: Schema.Types.ObjectId, ref: 'A88Bill', default: null },
   reversed:{ type: Boolean, default: false },

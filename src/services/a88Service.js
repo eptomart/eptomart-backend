@@ -361,6 +361,33 @@ async function supplyProductToStore({ storeId, expressProductId, qty, reason }) 
     reason: reason || 'Supplied from A88', actorType: 'admin', actorName: 'A88', acknowledged: true }).catch(() => {});
   return { supplied, short: r4(qty - supplied), stockQty: sp.stockQty };
 }
+/**
+ * A88-connected store: what A88 could still supply per Express product (Map expressProductId → qty).
+ * Added to the shelf stock so items with an empty shelf stay visible/sellable while A88 has them.
+ * Empty Map for stores that are not connected.
+ */
+async function stockBoost(storeId, expressProductIds) {
+  const out = new Map();
+  try {
+    if (!expressProductIds.length || !(await linkedPartyForStore(storeId))) return out;
+    const ExpressProduct = require('../models/ExpressProduct');
+    const eps = await ExpressProduct.find({ _id: { $in: expressProductIds }, koyambeduProduct: { $exists: true } }).select('koyambeduProduct').lean();
+    const snaps = await snapshotsForProducts(eps.map(e => e.koyambeduProduct));
+    for (const e of eps) { const a = snaps.get(String(e.koyambeduProduct))?.available; if (a > 0) out.set(String(e._id), a); }
+  } catch (e) { console.error('[a88] stockBoost', e.message); }
+  return out;
+}
+/** Right before a real sale deducts stock: if the shelf is short, pull the shortfall from A88 (never throws). */
+async function pullForSale(storeId, expressProductId, qty) {
+  try {
+    if (!(await linkedPartyForStore(storeId))) return;
+    const ExpressStoreProduct = require('../models/ExpressStoreProduct');
+    const sp = await ExpressStoreProduct.findOne({ store: storeId, product: expressProductId }).select('stockQty').lean();
+    const gap = r4(Number(qty) - (sp?.stockQty || 0));
+    if (gap > 0) await supplyProductToStore({ storeId, expressProductId, qty: gap, reason: 'Pulled from A88 for a sale' });
+  } catch (e) { /* A88 can't cover it — the normal stock check reports it */ }
+}
+
 /** After sales: top shelves back up to each item's refill level from A88 (best effort, never throws). */
 async function autoRefillStore(storeId, expressProductIds) {
   try {
@@ -408,6 +435,6 @@ async function generateBills(date) {
 
 module.exports = {
   A88Error, istDay, isDay, overheadPerKg, lotBuyRate, landingOf, planFifo, itemsForProduct,
-  landingCostMap, linkedPartyForStore, productSnapshot, snapshotsForProducts, supplyProductToStore, autoRefillStore, syncCatalog, ensureItem, recordPurchase, deletePurchase, settleDay, reopenDay,
+  landingCostMap, linkedPartyForStore, productSnapshot, snapshotsForProducts, stockBoost, pullForSale, supplyProductToStore, autoRefillStore, syncCatalog, ensureItem, recordPurchase, deletePurchase, settleDay, reopenDay,
   takeStock, reverseMovement, reverseForOrder, allocatePending, listPending, cancelBackorder, findStoreForPhone, takeForOrder, transferToExpress, generateBills,
 };

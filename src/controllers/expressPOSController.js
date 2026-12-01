@@ -38,6 +38,8 @@ const listProducts = async (req, res) => {
       .populate({ path: 'product', populate: { path: 'koyambeduProduct', select: 'name nameTamil images' } })
       .lean();
 
+    // A88-connected store: show what A88 can still supply on top of the shelf stock
+    const boost = await require('../services/a88Service').stockBoost(req.posUser.store, storeProducts.map(sp => sp.product?._id).filter(Boolean));
     const products = storeProducts
       .filter(sp => sp.product) // Koyambedu-linked or native — either sells fine at POS
       .map(sp => ({
@@ -48,7 +50,7 @@ const listProducts = async (req, res) => {
           ? (sp.product.koyambeduProduct.images?.find(i => i.isPrimary)?.url || sp.product.koyambeduProduct.images?.[0]?.url || null)
           : (sp.product.image || null),
         unit: sp.product.unit,
-        stockQty: sp.stockQty,
+        stockQty: sp.stockQty + (boost.get(String(sp.product._id)) || 0),
         plu: sp.pluOverride ?? sp.product.plu ?? null,
         // A per-store price override (set by admin when assigning this
         // product to this store) replaces the globally-computed margin
@@ -154,7 +156,8 @@ const updateBillItem = async (req, res) => {
     if (Number(quantity) <= 0) {
       bill.items = bill.items.filter(i => String(i.product) !== String(productId));
     } else {
-      if (storeProduct.stockQty < quantity) return fail(res, 400, `Only ${storeProduct.stockQty} of "${productName}" left in stock`);
+      const a88Extra = (await require('../services/a88Service').stockBoost(bill.store, [productId])).get(String(productId)) || 0;
+      if (storeProduct.stockQty + a88Extra < quantity) return fail(res, 400, `Only ${storeProduct.stockQty + a88Extra} of "${productName}" left in stock`);
       const config = await getMarginConfig();
       const price = storeProduct.priceOverride ?? computeSellingPrice(storeProduct.product, config, 1).sellingPricePerUnit;
       if (existing) {
@@ -233,6 +236,7 @@ const completeBill = async (req, res) => {
     // at once). Roll back whatever succeeded so far if a later item fails.
     const deducted = [];
     for (const item of bill.items) {
+      await require('../services/a88Service').pullForSale(bill.store, item.product, item.quantity); // A88 covers a short shelf
       const updated = await ExpressStoreProduct.findOneAndUpdate(
         { store: bill.store, product: item.product, stockQty: { $gte: item.quantity } },
         { $inc: { stockQty: -item.quantity } }

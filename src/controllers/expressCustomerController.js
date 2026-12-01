@@ -430,7 +430,8 @@ const getOnlineCatalogue = async (req, res) => {
     // Hide anything still awaiting (or denied) super-admin approval.
     const notLive = new Set(storeProducts.filter(sp => NOT_LIVE.includes(sp.approval?.status)).map(sp => String(sp.product)));
     if (notLive.size) listings = listings.filter(l => !notLive.has(String(l.product?._id)));
-    const stockByProduct = Object.fromEntries(storeProducts.map(sp => [String(sp.product), sp.stockQty]));
+    const a88Boost = await require('../services/a88Service').stockBoost(storeId, productIds);
+    const stockByProduct = Object.fromEntries(storeProducts.map(sp => [String(sp.product), sp.stockQty + (a88Boost.get(String(sp.product)) || 0)]));
 
     // Every listing needs a resolved ExpressProduct (`l.product`) to be
     // sellable — Koyambedu-linked listings additionally need the populated
@@ -548,7 +549,7 @@ const getOnlineCatalogueItem = async (req, res) => {
         minOrderQty: listing.product.minOrderQty || 0.25,
         maxOrderQty: listing.product.maxOrderQty || null,
       },
-      stockQty: stockDoc?.stockQty || 0,
+      stockQty: (stockDoc?.stockQty || 0) + ((await require('../services/a88Service').stockBoost(storeId, [productId])).get(String(productId)) || 0),
       pricePerUnit: listing.price,
       mrp: (listing.mrp && listing.mrp > listing.price) ? listing.mrp : null,
       discountPercent: (listing.mrp && listing.mrp > listing.price) ? Math.round(((listing.mrp - listing.price) / listing.mrp) * 100) : 0,
@@ -567,7 +568,7 @@ const getCatalogue = async (req, res) => {
     if (!store) return fail(res, 404, 'Store not found or inactive');
 
     const config = await getMarginConfig();
-    const storeProducts = await ExpressStoreProduct.find({ store: storeId, isAvailable: true, stockQty: { $gt: 0 }, ...LIVE_FILTER })
+    const storeProductsAll = await ExpressStoreProduct.find({ store: storeId, isAvailable: true, ...LIVE_FILTER })
       .populate({
         path: 'product', match: { isActive: true },
         populate: {
@@ -576,6 +577,8 @@ const getCatalogue = async (req, res) => {
         },
       })
       .lean();
+    const a88Boost = await require('../services/a88Service').stockBoost(storeId, storeProductsAll.map(sp => sp.product?._id).filter(Boolean));
+    const storeProducts = storeProductsAll.filter(sp => (sp.stockQty + (a88Boost.get(String(sp.product?._id)) || 0)) > 0).map(sp => ({ ...sp, stockQty: sp.stockQty + (a88Boost.get(String(sp.product?._id)) || 0) }));
 
     // Name/description/image always come live from the linked Koyambedu
     // Daily product — Express never stores its own copy of these (see
@@ -717,6 +720,7 @@ const addToCart = async (req, res) => {
     // silently accumulates to 15, only surfacing as a confusing "only 10
     // left" error much later at checkout instead of being stopped here.
     const requestedTotal = (existing?.quantity || 0) + Number(quantity);
+    storeProduct.stockQty += (await require('../services/a88Service').stockBoost(storeId, [productId])).get(String(productId)) || 0;
     if (storeProduct.stockQty < requestedTotal) {
       return fail(res, 400, existing
         ? `Only ${storeProduct.stockQty} of "${productName}" available — you already have ${existing.quantity} in your cart.`
@@ -778,6 +782,7 @@ const updateCartItem = async (req, res) => {
       if (minQ != null && Number(quantity) < minQ) {
         return fail(res, 400, `Minimum order for "${item.name}" is ${minQ}${storeProduct.product.unit === 'kg' ? ' kg' : ''}.`);
       }
+      if (storeProduct) storeProduct.stockQty += (await require('../services/a88Service').stockBoost(cart.store, [productId])).get(String(productId)) || 0;
       if (storeProduct && Number(quantity) > storeProduct.stockQty) {
         return fail(res, 400, `Only ${storeProduct.stockQty} of "${item.name}" left in stock.`);
       }
@@ -872,6 +877,8 @@ async function priceCart(userId, deliveryAddress, couponCode) {
   const storeProducts = await ExpressStoreProduct.find({ store: cart.store, isAvailable: true, ...LIVE_FILTER })
     .populate('product')
     .lean();
+  const a88CoBoost = await require('../services/a88Service').stockBoost(cart.store, storeProducts.map(sp => sp.product?._id).filter(Boolean));
+  for (const sp of storeProducts) sp.stockQty += a88CoBoost.get(String(sp.product?._id)) || 0;
   const byProductId = new Map(storeProducts.map(sp => [String(sp.product?._id), sp]));
 
   const items = [];
@@ -1134,6 +1141,7 @@ async function confirmExpressPayment(order, { razorpayPaymentId, razorpaySignatu
   // min: 0 validator).
   let stockShortfall = false;
   for (const item of order.items) {
+    await require('../services/a88Service').pullForSale(order.store, item.product, item.quantity); // A88 covers a short shelf
     const updated = await ExpressStoreProduct.findOneAndUpdate(
       { store: order.store, product: item.product, stockQty: { $gte: item.quantity } },
       { $inc: { stockQty: -item.quantity } }

@@ -49,3 +49,10 @@ test('OS-06 unknown action / product not in store', async () => {
   setup(); assert.equal((await call({ action: 'wat' })).statusCode, 400);
   SP.findOne = () => chain(null); assert.equal((await call({ action: 'add', qty: 1 })).statusCode, 404);
 });
+
+test('OS-07 stock boost / pull are no-ops for stores not connected to A88', async () => {
+  setup(); // A88Store.findOne → null
+  const a88 = require('../../src/services/a88Service');
+  assert.equal((await a88.stockBoost('s1', ['p1'])).size, 0);
+  await a88.pullForSale('s1', 'p1', 5); // must not throw
+});

@@ -19,9 +19,10 @@ exports.listItems = wrap(async (req, res) => {
   if (req.query.inStock === '1') f.stockQty = { $gt: 0 };
   const items = await A88Item.find(f).sort({ name: 1 }).limit(500).lean();
   const lots = await A88Lot.find({ item: { $in: items.map(i => i._id) }, qtyLeft: { $gt: 0 } }).lean();
-  const by = new Map();
+  const by = new Map(); const lotsBy = new Map();
+  for (const l of lots) { const k = String(l.item); (lotsBy.get(k) || lotsBy.set(k, []).get(k)).push({ date: l.date, qtyLeft: Math.round(l.qtyLeft * 1000) / 1000, landing: Math.round(svc.landingOf(l) * 100) / 100, provisional: !l.settled }); }
   for (const l of lots) { const a = by.get(String(l.item)) || { v: 0, q: 0, prov: false }; a.v += l.qtyLeft * svc.landingOf(l); a.q += l.qtyLeft; if (!l.settled) a.prov = true; by.set(String(l.item), a); }
-  res.json({ success: true, items: items.map(i => { const a = by.get(String(i._id)); return { ...i, landing: a?.q ? Math.round((a.v / a.q) * 100) / 100 : null, provisional: !!a?.prov }; }) });
+  res.json({ success: true, items: items.map(i => { const a = by.get(String(i._id)); return { ...i, landing: a?.q ? Math.round((a.v / a.q) * 100) / 100 : null, provisional: !!a?.prov, lots: (lotsBy.get(String(i._id)) || []).sort((x, y) => x.date < y.date ? -1 : 1) }; }) });
 });
 exports.sync = wrap(async (req, res) => res.json({ success: true, ...(await svc.syncCatalog()) }));
 // Products (with grades) for the purchase form search

@@ -1887,6 +1887,7 @@ const adminListOnlineCatalog = async (req, res) => {
         name: np.name,
         unit: np.unit,
         category: np.category || (np.isCombo ? 'Combo' : null),
+        description: np.description || '',
         image: np.image || null,
         isCombo: !!np.isCombo,
         wholesalePrice: np.procurementBaseCost || 0,

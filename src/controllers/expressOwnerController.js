@@ -313,6 +313,21 @@ const updateOwnProduct = async (req, res) => {
 };
 
 
+// POST /owner/products/generate-description — AI product description for the owner's New product form / product card.
+// Same writer as the admin generator; text only (nothing is saved). If the owner already typed something it is used as notes.
+// Light per-store limit so the AI can't be hammered: 40 / hour.
+const _aiCalls = new Map();
+const generateDescription = async (req, res) => {
+  const key = String(req.manager.store); const now = Date.now();
+  const recent = (_aiCalls.get(key) || []).filter(t => now - t < 3600_000);
+  if (recent.length >= 40) return fail(res, 429, 'You have used the description writer a lot this hour — please try again a little later.');
+  recent.push(now); _aiCalls.set(key, recent);
+  const b = req.body || {};
+  req.body = { name: String(b.name || '').slice(0, 120), category: String(b.category || '').slice(0, 60), unit: String(b.unit || '').slice(0, 20),
+    shortNote: String(b.notes || '').slice(0, 300) };
+  return admin.generateProductDescription(req, res);
+};
+
 // ── Categories ───────────────────────────────────────────────────────────
 // Visible to a store = shared categories (admin, store: null) + the store's own. Products keep the category NAME.
 const ExpressCategory = require('../models/ExpressCategory');
@@ -930,7 +945,7 @@ const setItemStock = async (req, res) => {
 };
 
 module.exports = {
-  setItemStock, setItemPlu, setItemLimits, listCategories, createCategory, renameCategory, deleteCategory,
+  setItemStock, setItemPlu, setItemLimits, generateDescription, listCategories, createCategory, renameCategory, deleteCategory,
   getGst, saveGst,
   getStoreSettings, updateMyDeliverySlots, updateMyDeliveryFee, toggleMyPause, toggleMyOnlineShop,
   adminListApprovals, adminDecideApprovals, adminSetApprovalRequired,

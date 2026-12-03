@@ -65,6 +65,10 @@ router.post ('/owner/upload-image',         ...ownerO, imageUpload, owner.upload
 router.delete('/owner/items/:productId',    ...ownerO, owner.removeItem);
 router.patch('/owner/items/:productId/plu', ...ownerO, owner.setItemPlu);
 router.patch('/owner/items/:productId/limits', ...ownerO, owner.setItemLimits);
+router.get   ('/owner/categories',          ...ownerO, owner.listCategories);
+router.post  ('/owner/categories',          ...ownerO, owner.createCategory);
+router.patch ('/owner/categories/:id',      ...ownerO, owner.renameCategory);
+router.delete('/owner/categories/:id',      ...ownerO, owner.deleteCategory);
 router.post ('/owner/items/:productId/stock', ...ownerO, owner.setItemStock);
 router.patch('/owner/products/:productId',  ...ownerO, owner.updateOwnProduct);
 router.get  ('/owner/pos-users',            ...ownerO, owner.listMyPOSUsers);

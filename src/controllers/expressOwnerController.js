@@ -271,7 +271,7 @@ const createOwnProduct = async (req, res) => {
 
     const doc = {
       name: String(name).trim(), description: description || '', unit: u,
-      category: category || null, image: image || null,
+      category: (await ensureCategory(storeId, category)) || null, image: image || null,
       isWeightBased: ['kg', 'gram'].includes(u),
       procurementBaseCost: Number(procurementBaseCost), ownerStore: storeId,
     };
@@ -296,7 +296,7 @@ const updateOwnProduct = async (req, res) => {
     const b = req.body;
     if (b.name != null && String(b.name).trim()) product.name = String(b.name).trim();
     if (b.description != null) product.description = b.description;
-    if (b.category != null) product.category = b.category || null;
+    if (b.category != null) product.category = (await ensureCategory(String(req.manager.store), b.category)) || null;
     if (b.image != null) product.image = b.image || null;
     if (b.unit && UNITS.includes(b.unit)) { product.unit = b.unit; product.isWeightBased = ['kg', 'gram'].includes(b.unit); }
     if (b.procurementBaseCost !== undefined && b.procurementBaseCost !== '' && Number(b.procurementBaseCost) >= 0) product.procurementBaseCost = Number(b.procurementBaseCost);
@@ -310,6 +310,92 @@ const updateOwnProduct = async (req, res) => {
     console.error('[expressOwner.updateOwnProduct]', err);
     fail(res, 500, 'Failed to update product');
   }
+};
+
+
+// ── Categories ───────────────────────────────────────────────────────────
+// Visible to a store = shared categories (admin, store: null) + the store's own. Products keep the category NAME.
+const ExpressCategory = require('../models/ExpressCategory');
+const nameRx = (n) => new RegExp(`^${String(n).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+const visibleCats = (storeId) => ExpressCategory.find({ isActive: true, $or: [{ store: null }, { store: storeId }] }).sort({ sortOrder: 1, name: 1 }).lean();
+
+// Make sure a category name used on a product exists (creates it as this store's category when new).
+async function ensureCategory(storeId, name) {
+  const n = String(name || '').trim();
+  if (!n) return null;
+  const hit = await ExpressCategory.findOne({ name: nameRx(n), $or: [{ store: null }, { store: storeId }] }).lean();
+  if (hit) return hit.name;
+  try { const c = await ExpressCategory.create({ name: n, store: storeId }); return c.name; }
+  catch (e) { if (e.code === 11000) return n; throw e; }
+}
+
+// GET /owner/categories
+const listCategories = async (req, res) => {
+  try {
+    const storeId = String(req.manager.store);
+    let cats = await visibleCats(storeId);
+    // Backfill: categories already typed on this store's own products become real categories
+    const used = (await ExpressProduct.distinct('category', { ownerStore: storeId, category: { $nin: [null, ''] } })).filter(n => !cats.some(c => c.name.toLowerCase() === String(n).toLowerCase()));
+    if (used.length) { for (const n of used) { try { await ExpressCategory.create({ name: String(n).trim(), store: storeId }); } catch { /* duplicate */ } } cats = await visibleCats(storeId); }
+    const counts = await ExpressProduct.aggregate([{ $match: { category: { $in: cats.map(c => c.name) }, isActive: { $ne: false }, $or: [{ ownerStore: null }, { ownerStore: new (require('mongoose').Types.ObjectId)(storeId) }] } }, { $group: { _id: '$category', n: { $sum: 1 } } }]);
+    const by = Object.fromEntries(counts.map(c => [c._id, c.n]));
+    res.json({ success: true, isAdmin: !!req.manager.isAdmin, categories: cats.map(c => ({ _id: c._id, name: c.name, shared: !c.store, editable: c.store ? true : !!req.manager.isAdmin, productCount: by[c.name] || 0 })) });
+  } catch (err) { console.error('[expressOwner.listCategories]', err); fail(res, 500, 'Failed to load categories'); }
+};
+
+// POST /owner/categories { name, shared? } — shared (all stores) is admin-only
+const createCategory = async (req, res) => {
+  try {
+    const storeId = String(req.manager.store);
+    const name = String(req.body?.name || '').trim();
+    if (!name) return fail(res, 400, 'Enter a category name');
+    if (name.length > 60) return fail(res, 400, 'Category name is too long');
+    const dup = await ExpressCategory.findOne({ name: nameRx(name), $or: [{ store: null }, { store: storeId }] }).lean();
+    if (dup) return fail(res, 409, `"${dup.name}" already exists`);
+    const shared = !!(req.body?.shared && req.manager.isAdmin);
+    const cat = await ExpressCategory.create({ name, store: shared ? null : storeId, createdBy: req.manager.name });
+    await audit(req, 'owner.category-create', { name, shared });
+    res.status(201).json({ success: true, category: { _id: cat._id, name: cat.name, shared, editable: true, productCount: 0 } });
+  } catch (err) {
+    if (err.code === 11000) return fail(res, 409, 'That category already exists');
+    console.error('[expressOwner.createCategory]', err); fail(res, 500, 'Failed to create category');
+  }
+};
+
+// PATCH /owner/categories/:id { name } — rename; products using it follow
+const renameCategory = async (req, res) => {
+  try {
+    const storeId = String(req.manager.store);
+    const cat = await ExpressCategory.findById(req.params.id);
+    if (!cat || (cat.store && String(cat.store) !== storeId)) return fail(res, 404, 'Category not found');
+    if (!cat.store && !req.manager.isAdmin) return fail(res, 403, 'Shared categories can only be changed by Eptomart admin');
+    const name = String(req.body?.name || '').trim();
+    if (!name) return fail(res, 400, 'Enter a category name');
+    const dup = await ExpressCategory.findOne({ _id: { $ne: cat._id }, name: nameRx(name), $or: [{ store: null }, { store: cat.store || storeId }] }).lean();
+    if (dup) return fail(res, 409, `"${dup.name}" already exists`);
+    const old = cat.name; cat.name = name; await cat.save();
+    const scope = cat.store ? { ownerStore: cat.store } : { ownerStore: null };
+    await ExpressProduct.updateMany({ koyambeduProduct: { $exists: false }, category: old, ...scope }, { $set: { category: name } });
+    try { require('../utils/ttlCache').invalidate(`express:cat:${storeId}`); } catch { /* ignore */ }
+    res.json({ success: true, category: { _id: cat._id, name } });
+  } catch (err) {
+    if (err.code === 11000) return fail(res, 409, 'That category already exists');
+    console.error('[expressOwner.renameCategory]', err); fail(res, 500, 'Failed to rename category');
+  }
+};
+
+// DELETE /owner/categories/:id — only when no product uses it
+const deleteCategory = async (req, res) => {
+  try {
+    const storeId = String(req.manager.store);
+    const cat = await ExpressCategory.findById(req.params.id);
+    if (!cat || (cat.store && String(cat.store) !== storeId)) return fail(res, 404, 'Category not found');
+    if (!cat.store && !req.manager.isAdmin) return fail(res, 403, 'Shared categories can only be removed by Eptomart admin');
+    const used = await ExpressProduct.countDocuments({ koyambeduProduct: { $exists: false }, category: cat.name, isActive: { $ne: false } });
+    if (used) return fail(res, 409, `${used} product${used > 1 ? 's use' : ' uses'} "${cat.name}" — move ${used > 1 ? 'them' : 'it'} to another category first`);
+    await ExpressCategory.deleteOne({ _id: cat._id });
+    res.json({ success: true });
+  } catch (err) { console.error('[expressOwner.deleteCategory]', err); fail(res, 500, 'Failed to delete category'); }
 };
 
 // ── POS staff for my store ───────────────────────────────────────────────
@@ -844,7 +930,7 @@ const setItemStock = async (req, res) => {
 };
 
 module.exports = {
-  setItemStock, setItemPlu, setItemLimits,
+  setItemStock, setItemPlu, setItemLimits, listCategories, createCategory, renameCategory, deleteCategory,
   getGst, saveGst,
   getStoreSettings, updateMyDeliverySlots, updateMyDeliveryFee, toggleMyPause, toggleMyOnlineShop,
   adminListApprovals, adminDecideApprovals, adminSetApprovalRequired,

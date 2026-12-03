@@ -9,7 +9,7 @@ const { Schema } = mongoose;
 
 const txSchema = new Schema({
   type:     { type: String, enum: ['credit', 'debit'], required: true },
-  category: { type: String, enum: ['item_declined', 'order_cancelled', 'refund_fallback', 'wallet_applied', 'manual_credit', 'manual_debit'], required: true },
+  category: { type: String, enum: ['item_declined', 'order_cancelled', 'refund_fallback', 'wallet_applied', 'manual_credit', 'manual_debit', 'moved_to_source', 'move_to_source_failed'], required: true },
   amount:   { type: Number, required: true, min: 0 },
   orderId:  String,                 // human-readable e.g. EX-1A2B3C4D
   orderRef: { type: Schema.Types.ObjectId, ref: 'ExpressOrder' },

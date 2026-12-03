@@ -123,4 +123,57 @@ async function declineItems(order, { itemIds, code, reason, actorName, razorpay 
   return { amount, toWallet, toSource, fallback, fullyCancelled: calc.fullDecline, itemNames, code: dcode };
 }
 
-module.exports = { declineItems, computeRefund, DECLINABLE, CODES };
+
+// ── Customer asks to send wallet-credited refunds back to the ORIGINAL payment ──
+// Only money that came from this order's declined items / cancellation, only up to what was paid
+// by card/UPI (wallet-paid money always stays in the wallet), and only while it is still in the wallet.
+function walletRefundState(order) {
+  const refunds = order.refunds || [];
+  const eligible = r2(refunds.filter((r) => r.mode === 'wallet' && r.status === 'completed').reduce((a, r) => a + Math.max(0, (r.amount || 0) - (r.movedToSource || 0)), 0));
+  const p = order.pricing || {};
+  const cardPaid = r2((p.total || 0) - (p.walletApplied || 0));
+  const alreadyToSource = r2(refunds.filter((r) => r.mode === 'source' && r.status !== 'failed').reduce((a, r) => a + (r.amount || 0), 0));
+  const canSource = !!(order.isDemoOrder || order.razorpayPaymentId);
+  const capacity = canSource ? Math.max(0, r2(cardPaid - alreadyToSource)) : 0;
+  return { eligible, capacity, amount: r2(Math.min(eligible, capacity)) };
+}
+/** Amount the customer could still send back to the original payment (0 = button hidden). */
+const sourceRefundable = (order) => walletRefundState(order).amount;
+
+async function moveWalletRefundToSource(order, { userId, razorpay }) {
+  const bad = (m, s = 400) => { const e = new Error(m); e.statusCode = s; throw e; };
+  const st = walletRefundState(order);
+  if (!(st.eligible > 0)) bad('There is no refund from this order sitting in your wallet');
+  if (!(st.capacity > 0)) bad('This order was paid from your wallet, or already refunded to the original payment — it can only stay in your wallet');
+  const want = st.amount;
+  const note = `Order ${order.orderId} — sent back to original payment at your request`;
+  const taken = await wallet.debitUpTo(userId, want, 'moved_to_source', { orderId: order.orderId, orderRef: order._id, note });
+  if (!(taken > 0)) bad('Your wallet balance has already been used, so there is nothing to send back');
+  const undo = async (why) => { await wallet.credit(userId, taken, 'move_to_source_failed', { orderId: order.orderId, orderRef: order._id, note: why }); };
+  const entry = { amount: taken, mode: 'source', status: 'completed', reason: 'Sent from wallet to original payment (customer request)', fromWallet: true };
+  if (!(order.isDemoOrder || !order.razorpayPaymentId)) {
+    try {
+      if (!razorpay) throw new Error('Payment gateway not configured');
+      const rf = await razorpay.payments.refund(order.razorpayPaymentId, { amount: Math.round(taken * 100), speed: 'normal', notes: { expressOrderId: order.orderId, reason: 'wallet to source' } });
+      entry.status = 'initiated'; entry.razorpayRefundId = rf?.id;
+    } catch (err) {
+      console.error('[express.refund] wallet→source failed:', err.message);
+      await undo(`Could not send to original payment: ${err.message}`.slice(0, 200));
+      bad('The bank refund could not be started right now. Your money is safe in your wallet — please try again later.', 502);
+    }
+  }
+  // mark which wallet credits were moved (oldest first)
+  let left = taken;
+  for (const r of order.refunds) {
+    if (left <= 0) break;
+    if (r.mode !== 'wallet' || r.status !== 'completed') continue;
+    const room = r2((r.amount || 0) - (r.movedToSource || 0));
+    const mv = r2(Math.min(room, left)); if (mv > 0) { r.movedToSource = r2((r.movedToSource || 0) + mv); left = r2(left - mv); }
+  }
+  order.refunds.push(entry);
+  order.timeline.push({ status: 'refund_to_source', note: `₹${taken} moved from wallet to the original payment at customer request` });
+  await order.save();
+  return { moved: taken, status: entry.status };
+}
+
+module.exports = { declineItems, computeRefund, DECLINABLE, CODES, sourceRefundable, walletRefundState, moveWalletRefundToSource };

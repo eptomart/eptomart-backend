@@ -43,5 +43,6 @@ router.post('/orders/:orderId/cancel',      protect, ctrl.cancelMyOrder);
 router.get ('/wallet',                      protect, ctrl.getMyWallet);
 router.get ('/orders/:orderId/invoice',     protect, ctrl.getInvoice);
 router.patch('/orders/:orderId/refund-preference', protect, ctrl.setRefundPreference);
+router.post ('/orders/:orderId/refund-to-source',  protect, ctrl.requestRefundToSource);
 
 module.exports = router;

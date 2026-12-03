@@ -1298,7 +1298,8 @@ const expressRazorpayWebhook = async (req, res) => {
 
 const getMyOrders = async (req, res) => {
   try {
-    const orders = await ExpressOrder.find({ buyer: req.user._id }).sort({ createdAt: -1 }).lean();
+    const refundSvc = require('../services/expressRefundService');
+    const orders = (await ExpressOrder.find({ buyer: req.user._id }).sort({ createdAt: -1 }).lean()).map(o => ({ ...o, sourceRefundable: refundSvc.sourceRefundable(o) }));
     res.json({ success: true, orders });
   } catch (err) {
     console.error('[express.getMyOrders]', err);
@@ -1310,6 +1311,7 @@ const getMyOrder = async (req, res) => {
   try {
     const order = await ExpressOrder.findOne({ _id: req.params.orderId, buyer: req.user._id }).lean();
     if (!order) return fail(res, 404, 'Order not found');
+    order.sourceRefundable = require('../services/expressRefundService').sourceRefundable(order);
     res.json({ success: true, order });
   } catch (err) {
     console.error('[express.getMyOrder]', err);
@@ -1371,6 +1373,21 @@ const setRefundPreference = async (req, res) => {
   } catch (err) { fail(res, 500, 'Failed to save preference'); }
 };
 
+// Customer sends a wallet-credited refund (from a declined item / cancelled order) back to the original payment.
+const requestRefundToSource = async (req, res) => {
+  try {
+    const order = await ExpressOrder.findOne({ _id: req.params.orderId, buyer: req.user._id });
+    if (!order) return fail(res, 404, 'Order not found');
+    const refundSvc = require('../services/expressRefundService');
+    const r = await refundSvc.moveWalletRefundToSource(order, { userId: req.user._id, razorpay: order.isDemoOrder ? null : getRazorpay() });
+    res.json({ success: true, ...r, message: `₹${r.moved} is on its way back to your original payment (usually 5–7 working days).` });
+  } catch (err) {
+    if (err.statusCode) return fail(res, err.statusCode, err.message);
+    console.error('[express.requestRefundToSource]', err);
+    fail(res, 500, 'Failed to process the refund request');
+  }
+};
+
 // ── GST invoice (issued on behalf of the store) ─────────────────────────
 // Buyer, the store's own team, or an Express admin may view it.
 const getInvoice = async (req, res) => {
@@ -1401,7 +1418,7 @@ const getInvoice = async (req, res) => {
 
 module.exports = {
   getInvoice,
-  getMyWallet, setRefundPreference,
+  getMyWallet, setRefundPreference, requestRefundToSource,
   trackVisit,
   getStatus, getActiveBanners, findNearestStore, getCatalogue,
   listActiveStores, getStoreEta, getOnlineCatalogue, getOnlineCatalogueItem,

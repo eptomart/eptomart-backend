@@ -81,6 +81,8 @@ const expressOrderSchema = new Schema({
     reason:   String,
     itemNames: [String],
     fallbackToWallet: { type: Boolean, default: false },
+    movedToSource: { type: Number, default: 0 },          // wallet-credited amount the customer later sent to the original payment
+    fromWallet: { type: Boolean, default: false },        // a source refund created by the customer's "send back to original payment" request
     at:       { type: Date, default: Date.now },
   }],
   paymentMethod: { type: String, enum: ['razorpay', 'wallet', 'wallet+razorpay', 'demo'], default: 'razorpay' },

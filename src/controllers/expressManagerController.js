@@ -42,7 +42,7 @@ const getDashboard = async (req, res) => {
     const today = new Date(); today.setHours(0, 0, 0, 0);
 
     const [pendingOrders, todayOrders, deliveredToday, lowStockCount] = await Promise.all([
-      ExpressOrder.countDocuments({ store: storeId, orderStatus: { $in: ['confirmed', 'preparing', 'out_for_delivery'] } }),
+      ExpressOrder.countDocuments({ store: storeId, orderStatus: { $in: ['confirmed', 'preparing', 'packed', 'out_for_delivery'] } }),
       ExpressOrder.countDocuments({ store: storeId, createdAt: { $gte: today }, paymentStatus: 'paid' }),
       ExpressOrder.countDocuments({ store: storeId, orderStatus: 'delivered', updatedAt: { $gte: today } }),
       ExpressStoreProduct.countDocuments({ store: storeId, stockQty: { $lt: 5 } }),
@@ -301,7 +301,18 @@ const exportMyOrders = async (req, res) => {
   }
 };
 
-const FULFILMENT_STEPS = ['confirmed', 'preparing', 'out_for_delivery', 'delivered'];
+const FULFILMENT_STEPS = ['confirmed', 'preparing', 'packed', 'out_for_delivery', 'delivered'];
+
+
+// Rider details captured when an order goes out for delivery (name required, 10-digit phone optional).
+function applyRider(order, body, actorName) {
+  const name = String(body?.riderName || '').trim().slice(0, 60);
+  const phone = String(body?.riderPhone || '').replace(/\D/g, '').slice(-10);
+  if (!name && !phone) return null;
+  if (phone && phone.length !== 10) return 'Rider phone must be a 10-digit mobile number';
+  order.rider = { name: name || order.rider?.name, phone: phone || order.rider?.phone, assignedBy: actorName, assignedAt: new Date() };
+  return null;
+}
 
 const updateOrderStatus = async (req, res) => {
   try {
@@ -322,8 +333,10 @@ const updateOrderStatus = async (req, res) => {
       return fail(res, 400, `Order is already at "${order.orderStatus}" or further along`);
     }
 
+    if (status === 'out_for_delivery') { const rerr = applyRider(order, req.body, req.manager.name); if (rerr) return fail(res, 400, rerr); }
     order.orderStatus = status;
-    order.timeline.push({ status, note: note || `Marked ${status} by ${req.manager.name} (${req.managerRole || 'owner'})` });
+    const riderNote = status === 'out_for_delivery' && order.rider?.name ? ` — rider ${order.rider.name}${order.rider.phone ? ` (${order.rider.phone})` : ''}` : '';
+    order.timeline.push({ status, note: note || `Marked ${status.replace(/_/g, ' ')} by ${req.manager.name} (${req.managerRole || 'owner'})${riderNote}` });
     await order.save();
     notifyExpressBuyer(order, status).catch(() => {});
     notifyExpressStoreTeam(order, status).catch(() => {});

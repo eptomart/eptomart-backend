@@ -13,7 +13,7 @@ const ExpressStoreProduct = require('../models/ExpressStoreProduct');
 const wallet = require('./expressWalletService');
 
 const r2 = wallet.r2;
-const DECLINABLE = ['confirmed', 'preparing'];
+const DECLINABLE = ['confirmed', 'preparing', 'packed'];
 const CODES = ['out_of_stock', 'quality', 'other'];
 
 function plan(order, itemIds) {

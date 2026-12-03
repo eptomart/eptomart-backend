@@ -1313,7 +1313,7 @@ const getFinanceDashboard = async (req, res) => {
 // This gives the admin a single cross-store view, plus the ability to
 // enter transportCharge/packingCharge per bill — the admin-entered costs
 // the bill-wise/overall P&L report (below) is built from.
-const ADMIN_ORDER_STEPS = ['placed', 'confirmed', 'preparing', 'out_for_delivery', 'delivered'];
+const ADMIN_ORDER_STEPS = ['placed', 'confirmed', 'preparing', 'packed', 'out_for_delivery', 'delivered'];
 
 const adminListOrders = async (req, res) => {
   try {
@@ -1357,6 +1357,17 @@ const adminGetOrder = async (req, res) => {
 
 // Admin gets the same forward-only guard as the manager dashboard, plus
 // the ability to cancel from any non-terminal state (a manager cannot).
+
+// Rider details captured when an order goes out for delivery (name required, 10-digit phone optional).
+function applyRider(order, body, actorName) {
+  const name = String(body?.riderName || '').trim().slice(0, 60);
+  const phone = String(body?.riderPhone || '').replace(/\D/g, '').slice(-10);
+  if (!name && !phone) return null;
+  if (phone && phone.length !== 10) return 'Rider phone must be a 10-digit mobile number';
+  order.rider = { name: name || order.rider?.name, phone: phone || order.rider?.phone, assignedBy: actorName, assignedAt: new Date() };
+  return null;
+}
+
 const adminUpdateOrderStatus = async (req, res) => {
   try {
     const { orderId } = req.params;
@@ -1378,10 +1389,11 @@ const adminUpdateOrderStatus = async (req, res) => {
       if (currentIdx !== -1 && nextIdx <= currentIdx) {
         return fail(res, 400, `Order is already at "${order.orderStatus}" or further along`);
       }
+      if (status === 'out_for_delivery') { const rerr = applyRider(order, req.body, req.user?.name || 'Admin'); if (rerr) return fail(res, 400, rerr); }
       order.orderStatus = status;
     }
 
-    order.timeline.push({ status, note: note || `Marked ${status} by admin` });
+    order.timeline.push({ status, note: note || `Marked ${status.replace(/_/g, ' ')} by admin` });
     await order.save();
     notifyExpressBuyer(order, status).catch(() => {});
     notifyExpressStoreTeam(order, status).catch(() => {});

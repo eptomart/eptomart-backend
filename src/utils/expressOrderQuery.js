@@ -15,7 +15,7 @@ const ExpressOrder = require('../models/ExpressOrder');
 
 const esc = (s) => String(s).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
-const STATUSES = ['placed', 'confirmed', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'];
+const STATUSES = ['placed', 'confirmed', 'preparing', 'packed', 'out_for_delivery', 'delivered', 'cancelled'];
 const PAYMENTS = ['paid', 'pending', 'failed'];
 
 // 'YYYY-MM-DD' is an IST calendar day; anything else is parsed as given.

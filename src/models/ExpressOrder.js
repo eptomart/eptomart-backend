@@ -103,7 +103,7 @@ const expressOrderSchema = new Schema({
   paymentStatus: { type: String, enum: ['pending', 'paid', 'failed'], default: 'pending' },
   orderStatus: {
     type: String,
-    enum: ['placed', 'confirmed', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'],
+    enum: ['placed', 'confirmed', 'preparing', 'packed', 'out_for_delivery', 'delivered', 'cancelled'],
     default: 'placed',
   },
 
@@ -114,6 +114,9 @@ const expressOrderSchema = new Schema({
 
   cancelReason: String,
   notes: String,
+
+  // Set when the order goes out for delivery (store's own rider or a partner) — shown to the customer.
+  rider: { name: String, phone: String, assignedBy: String, assignedAt: Date },
 
   // Section 15 — delivery expense recorded by the Store Manager per order
   deliveryExpense: {

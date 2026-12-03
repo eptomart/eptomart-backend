@@ -126,8 +126,9 @@ async function recordHoldInterest(storeId, userId, cart, deliveryAddress) {
 // is needed here (unlike Koyambedu, which looks up buyer.phone from User).
 const EXPRESS_STATUS_MESSAGES = {
   confirmed:         ['Order Confirmed ✅',       (o) => `Your Eptomart Express order #${o.orderId} is confirmed and being prepared.`],
-  preparing:         ['Being Prepared 📦',        (o) => `Order #${o.orderId} is being packed at the store.`],
-  out_for_delivery:  ['On the Way 🚚',            (o) => `Order #${o.orderId} is out for delivery.`],
+  preparing:         ['Being Prepared 📦',        (o) => `Order #${o.orderId} is being picked and packed at the store.`],
+  packed:            ['Packed & Ready 🛍️',       (o) => `Order #${o.orderId} is packed and will leave for delivery shortly.`],
+  out_for_delivery:  ['On the Way 🚚',            (o) => `Order #${o.orderId} is out for delivery${o.rider?.name ? ` with ${o.rider.name}${o.rider.phone ? ` (${o.rider.phone})` : ''}` : ''}.`],
   delivered:         ['Delivered! 🎉',            (o) => `Order #${o.orderId} has been delivered. Thank you for shopping with Eptomart Express!`],
   cancelled:         ['Order Cancelled ❌',       (o) => `Order #${o.orderId} was cancelled.${o.cancelReason ? ` Reason: ${o.cancelReason}` : ''}`],
 };
@@ -194,7 +195,7 @@ async function notifyExpressAdminNewOrder(order) {
 // a free-text fallback. Never throws — notification failure must not break an
 // order action.
 const TEAM_LABELS = {
-  new: 'New Order 🔔', confirmed: 'Order Confirmed ✅', preparing: 'Being Prepared 📦',
+  new: 'New Order 🔔', confirmed: 'Order Confirmed ✅', preparing: 'Being Prepared 📦', packed: 'Packed & Ready 🛍️',
   out_for_delivery: 'Out for Delivery 🚚', delivered: 'Delivered 🎉', cancelled: 'Order Cancelled ❌',
   declined: 'Item Declined ⚠️',
 };
@@ -1323,7 +1324,7 @@ const cancelMyOrder = async (req, res) => {
   try {
     const order = await ExpressOrder.findOne({ _id: req.params.orderId, buyer: req.user._id });
     if (!order) return fail(res, 404, 'Order not found');
-    if (['out_for_delivery', 'delivered', 'cancelled'].includes(order.orderStatus)) {
+    if (['packed', 'out_for_delivery', 'delivered', 'cancelled'].includes(order.orderStatus)) {
       return fail(res, 400, `Order can no longer be cancelled (status: ${order.orderStatus})`);
     }
     const wasPaid = order.paymentStatus === 'paid';

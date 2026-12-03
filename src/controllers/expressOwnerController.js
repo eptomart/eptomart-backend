@@ -61,7 +61,8 @@ const listCatalog = async (req, res) => {
     const out = await callAdmin(admin.adminListOnlineCatalog, { params: { storeId } });
     if (!out.body?.success) { console.error('[expressOwner.listCatalog] admin catalogue failed:', out.status, out.body?.message); return send(res, out); }
 
-    const sps = await ExpressStoreProduct.find({ store: storeId }).select('product isAvailable stockQty priceOverride pluOverride approval costPrice marginMode marginValue autoRefillTo').lean();
+    const sps = await ExpressStoreProduct.find({ store: storeId }).select('product isAvailable stockQty priceOverride pluOverride approval costPrice marginMode marginValue autoRefillTo minQtyOverride maxQtyOverride').lean();
+    const sysQty = Object.fromEntries((await ExpressProduct.find({ _id: { $in: sps.map(x => x.product) } }).select('minOrderQty maxOrderQty').lean()).map(x => [String(x._id), x]));
     const sysPlu = Object.fromEntries((await ExpressProduct.find({ _id: { $in: sps.map(x => x.product) } }).select('plu').lean()).map(x => [String(x._id), x.plu ?? null]));
     const spByProduct = Object.fromEntries(sps.map((s) => [String(s.product), s]));
     const own = await ExpressProduct.find({ ownerStore: storeId }).select('_id').lean();
@@ -92,6 +93,10 @@ const listCatalog = async (req, res) => {
         plu: sp ? (sp.pluOverride ?? sysPlu[String(sp.product)] ?? null) : null,
         systemPlu: sp ? (sysPlu[String(sp.product)] ?? null) : null,
         pluIsCustom: !!(sp && sp.pluOverride != null),
+        minQty: sp ? ExpressStoreProduct.effectiveMin(sp, sysQty[String(sp.product)]) : null,
+        maxQty: sp ? ExpressStoreProduct.effectiveMax(sp, sysQty[String(sp.product)]) : null,
+        minQtyCustom: !!(sp && sp.minQtyOverride != null),
+        maxQtyCustom: !!(sp && sp.maxQtyOverride != null),
         stockQty: sp ? sp.stockQty : 0,
         approvalStatus: sp ? (sp.approval?.status || 'approved') : null,
         approvalNote: sp?.approval?.note || null,
@@ -722,6 +727,36 @@ const saveGst = async (req, res) => {
   }
 };
 
+// PATCH /owner/items/:productId/limits — set / clear MY store's minimum and maximum order quantity.
+// body: { min: number | null, max: number | null }. null/'' = back to the product's default. Only keys sent are changed.
+const setItemLimits = async (req, res) => {
+  try {
+    const storeId = String(req.manager.store);
+    const sp = await ExpressStoreProduct.findOne({ store: storeId, product: req.params.productId }).populate({ path: 'product', select: 'minOrderQty maxOrderQty' });
+    if (!sp) return fail(res, 404, 'This product is not in your store');
+    const parse = (v) => (v === null || v === '' || v === undefined) ? null : Number(v);
+    const set = {}; const unset = {};
+    for (const [key, field] of [['min', 'minQtyOverride'], ['max', 'maxQtyOverride']]) {
+      if (!(key in (req.body || {}))) continue;
+      const v = parse(req.body[key]);
+      if (v === null) unset[field] = 1;
+      else if (!Number.isFinite(v) || v <= 0) return fail(res, 400, `${key === 'min' ? 'Minimum' : 'Maximum'} quantity must be a positive number`);
+      else set[field] = v;
+    }
+    const minNow = 'minQtyOverride' in set ? set.minQtyOverride : ('minQtyOverride' in unset ? sp.product?.minOrderQty : ExpressStoreProduct.effectiveMin(sp, sp.product));
+    const maxNow = 'maxQtyOverride' in set ? set.maxQtyOverride : ('maxQtyOverride' in unset ? sp.product?.maxOrderQty : ExpressStoreProduct.effectiveMax(sp, sp.product));
+    if (minNow != null && maxNow != null && Number(maxNow) < Number(minNow)) return fail(res, 400, 'Maximum cannot be less than the minimum');
+    const upd = {}; if (Object.keys(set).length) upd.$set = set; if (Object.keys(unset).length) upd.$unset = unset;
+    if (Object.keys(upd).length) { await ExpressStoreProduct.updateOne({ _id: sp._id }, upd); try { require('../utils/ttlCache').invalidate(`express:cat:${storeId}`); } catch { /* ignore */ } }
+    const fresh = await ExpressStoreProduct.findById(sp._id).lean();
+    res.json({ success: true, minQty: ExpressStoreProduct.effectiveMin(fresh, sp.product), maxQty: ExpressStoreProduct.effectiveMax(fresh, sp.product),
+      minQtyCustom: fresh.minQtyOverride != null, maxQtyCustom: fresh.maxQtyOverride != null });
+  } catch (err) {
+    console.error('[expressOwner.setItemLimits]', err);
+    fail(res, 500, 'Failed to save limits');
+  }
+};
+
 // PATCH /owner/items/:productId/plu — set / clear MY store's code for a product.
 // body: { plu: 1–9999 | null }. null/'' removes the override (back to the system code).
 // The code must not clash with any other product's code in this store (override or system).
@@ -809,7 +844,7 @@ const setItemStock = async (req, res) => {
 };
 
 module.exports = {
-  setItemStock, setItemPlu,
+  setItemStock, setItemPlu, setItemLimits,
   getGst, saveGst,
   getStoreSettings, updateMyDeliverySlots, updateMyDeliveryFee, toggleMyPause, toggleMyOnlineShop,
   adminListApprovals, adminDecideApprovals, adminSetApprovalRequired,

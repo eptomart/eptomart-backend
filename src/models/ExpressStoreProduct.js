@@ -34,6 +34,9 @@ const expressStoreProductSchema = new mongoose.Schema({
   // Store owner's own POS code for this product at THIS store. Replaces the system-generated
   // ExpressProduct.plu here only (see effectivePlu). Omitted (never null) when not set.
   pluOverride: { type: Number, min: 1, max: 9999 },
+  // Owner-set order limits for THIS store (null/absent = use the product's own minOrderQty / maxOrderQty).
+  minQtyOverride: { type: Number, min: 0.01, default: null },
+  maxQtyOverride: { type: Number, min: 0.01, default: null },
   // Owner pricing workbench (all optional; selling prices themselves stay priceOverride (counter) and the
   // online listing price). Cost is the store's own buying price; for A88-linked stores the live A88
   // landing cost is used instead. Margin is remembered only so the editor reopens as the owner left it.
@@ -56,6 +59,8 @@ expressStoreProductSchema.index({ store: 1, isAvailable: 1 });
 expressStoreProductSchema.index({ store: 1, pluOverride: 1 }, { unique: true, partialFilterExpression: { pluOverride: { $type: 'number' } } });
 
 /** The code POS staff type: the owner's override if set, else the system-generated one. */
+expressStoreProductSchema.statics.effectiveMin = (sp, prod) => sp?.minQtyOverride ?? prod?.minOrderQty ?? null;
+expressStoreProductSchema.statics.effectiveMax = (sp, prod) => sp?.maxQtyOverride ?? prod?.maxOrderQty ?? null;
 expressStoreProductSchema.statics.effectivePlu = (sp) => (sp?.pluOverride ?? sp?.product?.plu ?? null);
 
 module.exports = mongoose.model('ExpressStoreProduct', expressStoreProductSchema);

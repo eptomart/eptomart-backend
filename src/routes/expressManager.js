@@ -64,6 +64,7 @@ router.post ('/owner/products',             ...ownerO, owner.createOwnProduct);
 router.post ('/owner/upload-image',         ...ownerO, imageUpload, owner.uploadImage);
 router.delete('/owner/items/:productId',    ...ownerO, owner.removeItem);
 router.patch('/owner/items/:productId/plu', ...ownerO, owner.setItemPlu);
+router.patch('/owner/items/:productId/limits', ...ownerO, owner.setItemLimits);
 router.post ('/owner/items/:productId/stock', ...ownerO, owner.setItemStock);
 router.patch('/owner/products/:productId',  ...ownerO, owner.updateOwnProduct);
 router.get  ('/owner/pos-users',            ...ownerO, owner.listMyPOSUsers);

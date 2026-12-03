@@ -430,7 +430,8 @@ const _getOnlineCatalogueUncached = async (req, res) => {
 
     const productIds = listings.map(l => l.product?._id).filter(Boolean);
     const storeProducts = await ExpressStoreProduct.find({ store: storeId, product: { $in: productIds } })
-      .select('product stockQty approval').lean();
+      .select('product stockQty approval minQtyOverride maxQtyOverride').lean();
+    const limitsByProduct = Object.fromEntries(storeProducts.map(sp => [String(sp.product), sp]));
     // Hide anything still awaiting (or denied) super-admin approval.
     const notLive = new Set(storeProducts.filter(sp => NOT_LIVE.includes(sp.approval?.status)).map(sp => String(sp.product)));
     if (notLive.size) listings = listings.filter(l => !notLive.has(String(l.product?._id)));
@@ -465,8 +466,8 @@ const _getOnlineCatalogueUncached = async (req, res) => {
               : (display?.images?.find(i => i.isPrimary)?.url || display?.images?.[0]?.url || null),
             isCombo: !!l.product.isCombo,
             isWeightBased: l.product.isWeightBased !== false,
-            minOrderQty: l.product.minOrderQty || 0.25,
-            maxOrderQty: l.product.maxOrderQty || null,
+            minOrderQty: limitsByProduct[String(l.product._id)]?.minQtyOverride ?? (l.product.minOrderQty || 0.25),
+            maxOrderQty: limitsByProduct[String(l.product._id)]?.maxQtyOverride ?? (l.product.maxOrderQty || null),
           },
           stockQty: stockByProduct[String(l.product._id)] || 0,
           pricePerUnit: l.price,
@@ -566,7 +567,7 @@ const getOnlineCatalogueItem = async (req, res) => {
       .lean();
     if (!listing || !listing.product) return fail(res, 404, 'Product not available at this store');
 
-    const stockDoc = await ExpressStoreProduct.findOne({ store: storeId, product: productId }).select('stockQty approval').lean();
+    const stockDoc = await ExpressStoreProduct.findOne({ store: storeId, product: productId }).select('stockQty approval minQtyOverride maxQtyOverride').lean();
     if (NOT_LIVE.includes(stockDoc?.approval?.status)) return fail(res, 404, 'Product not available at this store');
 
     const isNative = !listing.koyambeduProduct;
@@ -588,8 +589,8 @@ const getOnlineCatalogueItem = async (req, res) => {
         isCombo: !!listing.product.isCombo,
         comboContents: listing.product.isCombo ? (listing.product.comboContents || []) : [],
         isWeightBased: listing.product.isWeightBased !== false,
-        minOrderQty: listing.product.minOrderQty || 0.25,
-        maxOrderQty: listing.product.maxOrderQty || null,
+        minOrderQty: stockDoc?.minQtyOverride ?? (listing.product.minOrderQty || 0.25),
+        maxOrderQty: stockDoc?.maxQtyOverride ?? (listing.product.maxOrderQty || null),
       },
       stockQty: (stockDoc?.stockQty || 0) + ((await require('../services/a88Service').stockBoost(storeId, [productId])).get(String(productId)) || 0),
       pricePerUnit: listing.price,
@@ -642,8 +643,8 @@ const getCatalogue = async (req, res) => {
             unit: sp.product.unit,
             image: kb.images?.find(i => i.isPrimary)?.url || kb.images?.[0]?.url || null,
             isWeightBased: sp.product.isWeightBased !== false,
-            minOrderQty: sp.product.minOrderQty || 0.25,
-            maxOrderQty: sp.product.maxOrderQty || null,
+            minOrderQty: sp.minQtyOverride ?? (sp.product.minOrderQty || 0.25),
+            maxOrderQty: sp.maxQtyOverride ?? (sp.product.maxOrderQty || null),
           },
           stockQty: sp.stockQty,
           // A per-store price override (admin-set when assigning this
@@ -770,11 +771,11 @@ const addToCart = async (req, res) => {
     }
     // Merchant-set per-order cap (maxOrderQty) — a business rule distinct
     // from stock availability, checked in addition to it, not instead of it.
-    const minOrderQty = storeProduct.product.minOrderQty;
+    const minOrderQty = storeProduct.minQtyOverride ?? storeProduct.product.minOrderQty;
     if (minOrderQty != null && requestedTotal < minOrderQty) {
       return fail(res, 400, `Minimum order for "${productName}" is ${minOrderQty}${storeProduct.product.unit === 'kg' ? ' kg' : ''}.`);
     }
-    const maxOrderQty = storeProduct.product.maxOrderQty;
+    const maxOrderQty = storeProduct.maxQtyOverride ?? storeProduct.product.maxOrderQty;
     if (maxOrderQty != null && requestedTotal > maxOrderQty) {
       return fail(res, 400, `You can order at most ${maxOrderQty}${storeProduct.product.unit === 'kg' ? ' kg' : ''} of "${productName}" per order.`);
     }
@@ -819,8 +820,8 @@ const updateCartItem = async (req, res) => {
       // a confusing "only N left" error at checkout. Validate here instead,
       // at the moment the quantity actually changes.
       const storeProduct = await ExpressStoreProduct.findOne({ store: cart.store, product: productId })
-        .select('stockQty product').populate({ path: 'product', select: 'minOrderQty maxOrderQty unit' }).lean();
-      const minQ = storeProduct?.product?.minOrderQty;
+        .select('stockQty product minQtyOverride maxQtyOverride').populate({ path: 'product', select: 'minOrderQty maxOrderQty unit' }).lean();
+      const minQ = storeProduct?.minQtyOverride ?? storeProduct?.product?.minOrderQty;
       if (minQ != null && Number(quantity) < minQ) {
         return fail(res, 400, `Minimum order for "${item.name}" is ${minQ}${storeProduct.product.unit === 'kg' ? ' kg' : ''}.`);
       }
@@ -828,7 +829,7 @@ const updateCartItem = async (req, res) => {
       if (storeProduct && Number(quantity) > storeProduct.stockQty) {
         return fail(res, 400, `Only ${storeProduct.stockQty} of "${item.name}" left in stock.`);
       }
-      const maxOrderQty = storeProduct?.product?.maxOrderQty;
+      const maxOrderQty = storeProduct?.maxQtyOverride ?? storeProduct?.product?.maxOrderQty;
       if (maxOrderQty != null && Number(quantity) > maxOrderQty) {
         return fail(res, 400, `You can order at most ${maxOrderQty}${storeProduct.product.unit === 'kg' ? ' kg' : ''} of "${item.name}" per order.`);
       }
@@ -931,8 +932,9 @@ async function priceCart(userId, deliveryAddress, couponCode) {
     const sp = byProductId.get(String(line.product));
     if (!sp || !sp.product) { const err = new Error(`"${line.name}" is no longer available.`); err.statusCode = 400; throw err; }
     if (sp.stockQty < line.quantity) { const err = new Error(`Only ${sp.stockQty} of "${line.name}" left in stock.`); err.statusCode = 400; throw err; }
-    if (sp.product.maxOrderQty != null && line.quantity > sp.product.maxOrderQty) {
-      const err = new Error(`You can order at most ${sp.product.maxOrderQty} of "${line.name}" per order.`); err.statusCode = 400; throw err;
+    const maxQ = sp.maxQtyOverride ?? sp.product.maxOrderQty;
+    if (maxQ != null && line.quantity > maxQ) {
+      const err = new Error(`You can order at most ${maxQ} of "${line.name}" per order.`); err.statusCode = 400; throw err;
     }
 
     const pricing = computeSellingPrice(sp.product, config, 1);

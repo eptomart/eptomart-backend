@@ -260,6 +260,7 @@ app.use('/api/conversations', conversationRoutes);
 app.use('/api/uzhavar',       uzhavarRoutes);
 app.use('/api/koyambedu',     koyambeduRoutes);
 app.use('/api/home-picks',    homePicksRoutes);
+app.use('/api/theme',         require('./src/routes/theme'));   // Festival themes (public active theme + super-admin manager)
 app.use('/api/fruitbaskets',  fruitBasketRoutes);
 app.use('/api/suppliers',     supplierRoutes);
 app.use('/api/eptofresh',     eptoFreshRoutes);

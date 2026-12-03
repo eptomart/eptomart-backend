@@ -1,0 +1,109 @@
+// Festival themes — super admin manages them; everyone reads the one that is currently live.
+const AppTheme = require('../models/AppTheme');
+const { memo, clear } = require('../utils/ttlCache');
+
+const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+const EFFECTS = ['none', 'snow', 'confetti', 'sparkle', 'lanterns', 'hearts', 'flowers'];
+const bad = (res, m) => res.status(400).json({ success: false, message: m });
+
+const publicShape = (t) => t && ({
+  _id: t._id, name: t.name, emoji: t.emoji, primary: t.primary, accent: t.accent, dark: t.dark, pageBg: t.pageBg || '',
+  banner: { enabled: !!t.banner?.enabled && !!t.banner?.text, text: t.banner?.text || '', link: t.banner?.link || '' },
+  effect: t.effect || 'none', effectIntensity: t.effectIntensity || 'low', updatedAt: t.updatedAt,
+});
+
+// Manually selected theme wins; otherwise a scheduled theme whose window contains "now" (latest start wins).
+async function resolveLive(now = new Date()) {
+  const manual = await AppTheme.findOne({ isActive: true }).lean();
+  if (manual) return manual;
+  const scheduled = await AppTheme.find({ autoApply: true, startAt: { $lte: now }, endAt: { $gte: now } }).sort({ startAt: -1 }).limit(1).lean();
+  return scheduled[0] || null;
+}
+
+// GET /api/theme/active  (public, cached 60s)
+exports.getActive = async (req, res) => {
+  try {
+    const theme = await memo('theme:active', 60_000, async () => publicShape(await resolveLive()));
+    res.set?.('Cache-Control', 'public, max-age=60');
+    res.json({ success: true, theme: theme || null });
+  } catch (e) { console.error('[theme.getActive]', e.message); res.json({ success: true, theme: null }); }
+};
+
+// ── admin ──
+exports.list = async (req, res) => {
+  try {
+    const themes = await AppTheme.find({}).sort({ createdAt: -1 }).lean();
+    const live = await resolveLive();
+    res.json({ success: true, themes, liveId: live?._id || null });
+  } catch (e) { console.error('[theme.list]', e.message); res.status(500).json({ success: false, message: 'Failed to load themes' }); }
+};
+
+function clean(b, partial = false) {
+  const out = {};
+  const str = (k, max) => { if (b[k] !== undefined) out[k] = String(b[k] ?? '').trim().slice(0, max); };
+  str('name', 60); str('emoji', 8);
+  for (const k of ['primary', 'accent', 'dark']) if (b[k] !== undefined) { if (!HEX.test(String(b[k]))) return { error: `${k} must be a colour like #d32f2f` }; out[k] = String(b[k]); }
+  if (b.pageBg !== undefined) { if (b.pageBg && !HEX.test(String(b.pageBg))) return { error: 'Page tint must be a colour like #fff5f5' }; out.pageBg = b.pageBg ? String(b.pageBg) : ''; }
+  if (b.banner !== undefined) out.banner = { enabled: b.banner?.enabled !== false, text: String(b.banner?.text || '').trim().slice(0, 140), link: String(b.banner?.link || '').trim().slice(0, 300) };
+  if (b.effect !== undefined) { if (!EFFECTS.includes(b.effect)) return { error: 'Unknown effect' }; out.effect = b.effect; }
+  if (b.effectIntensity !== undefined) out.effectIntensity = b.effectIntensity === 'medium' ? 'medium' : 'low';
+  if (b.autoApply !== undefined) out.autoApply = !!b.autoApply;
+  for (const k of ['startAt', 'endAt']) if (b[k] !== undefined) { out[k] = b[k] ? new Date(b[k]) : null; if (out[k] && isNaN(out[k])) return { error: `${k} is not a valid date` }; }
+  if (!partial && !out.name) return { error: 'Give the theme a name' };
+  if (out.autoApply && (!(out.startAt) || !(out.endAt))) return { error: 'Pick a start and end date for automatic switching' };
+  if (out.startAt && out.endAt && out.endAt < out.startAt) return { error: 'End date is before the start date' };
+  return { out };
+}
+
+exports.create = async (req, res) => {
+  try {
+    const { out, error } = clean(req.body || {});
+    if (error) return bad(res, error);
+    const t = await AppTheme.create({ ...out, createdBy: req.user?.name || 'Admin' });
+    clear('theme:active');
+    res.status(201).json({ success: true, theme: t });
+  } catch (e) { console.error('[theme.create]', e.message); res.status(500).json({ success: false, message: 'Failed to create theme' }); }
+};
+
+exports.update = async (req, res) => {
+  try {
+    const { out, error } = clean(req.body || {}, true);
+    if (error) return bad(res, error);
+    const t = await AppTheme.findByIdAndUpdate(req.params.id, { $set: out }, { new: true });
+    if (!t) return res.status(404).json({ success: false, message: 'Theme not found' });
+    clear('theme:active');
+    res.json({ success: true, theme: t });
+  } catch (e) { console.error('[theme.update]', e.message); res.status(500).json({ success: false, message: 'Failed to update theme' }); }
+};
+
+exports.remove = async (req, res) => {
+  try {
+    const t = await AppTheme.findByIdAndDelete(req.params.id);
+    if (!t) return res.status(404).json({ success: false, message: 'Theme not found' });
+    clear('theme:active');
+    res.json({ success: true });
+  } catch (e) { res.status(500).json({ success: false, message: 'Failed to delete theme' }); }
+};
+
+// POST /:id/activate — only one theme is manually live at a time
+exports.activate = async (req, res) => {
+  try {
+    const t = await AppTheme.findById(req.params.id);
+    if (!t) return res.status(404).json({ success: false, message: 'Theme not found' });
+    await AppTheme.updateMany({ _id: { $ne: t._id }, isActive: true }, { $set: { isActive: false } });
+    t.isActive = true; await t.save();
+    clear('theme:active');
+    res.json({ success: true, theme: t });
+  } catch (e) { console.error('[theme.activate]', e.message); res.status(500).json({ success: false, message: 'Failed to activate theme' }); }
+};
+
+// POST /deactivate — back to the normal Eptomart look (scheduled themes can still apply by date)
+exports.deactivate = async (req, res) => {
+  try {
+    await AppTheme.updateMany({ isActive: true }, { $set: { isActive: false } });
+    clear('theme:active');
+    res.json({ success: true });
+  } catch (e) { res.status(500).json({ success: false, message: 'Failed to switch off theme' }); }
+};
+
+exports._resolveLive = resolveLive;

@@ -43,3 +43,13 @@ test('TH-05 activate switches every other theme off', async () => {
   const r = fakeRes(); await c.activate({ params: { id: 't1' } }, r);
   assert.equal(t.isActive, true); assert.deepEqual(off.u, { $set: { isActive: false } });
 });
+test('TH-06 festive properties (badge, logo emoji, ornament, lights, icon tint, green replacement) are saved and public', async () => {
+  const mk = async (body) => { const r = fakeRes(); await c.create({ body, user: { name: 'A' } }, r); return r; };
+  assert.equal((await mk({ name: 'X', secondary: 'green' })).statusCode, 400);
+  let saved; Theme.create = async (d) => { saved = d; return { _id: 't2', ...d }; };
+  assert.equal((await mk({ name: 'Xmas', badge: '🎄 Holiday Season', logoEmoji: '🎅', ornament: '⭐', lights: true, iconTint: true, secondary: '#2e7d32' })).statusCode, 201);
+  assert.equal(saved.badge, '🎄 Holiday Season'); assert.equal(saved.lights, true); assert.equal(saved.secondary, '#2e7d32');
+  clear('theme:'); Theme.findOne = () => chain(T(saved));
+  const r = fakeRes(); await c.getActive({}, r);
+  assert.equal(r.body.theme.logoEmoji, '🎅'); assert.equal(r.body.theme.ornament, '⭐'); assert.equal(r.body.theme.iconTint, true);
+});

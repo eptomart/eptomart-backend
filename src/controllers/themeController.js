@@ -7,7 +7,8 @@ const EFFECTS = ['none', 'snow', 'confetti', 'sparkle', 'lanterns', 'hearts', 'f
 const bad = (res, m) => res.status(400).json({ success: false, message: m });
 
 const publicShape = (t) => t && ({
-  _id: t._id, name: t.name, emoji: t.emoji, primary: t.primary, accent: t.accent, dark: t.dark, pageBg: t.pageBg || '',
+  _id: t._id, name: t.name, emoji: t.emoji, primary: t.primary, accent: t.accent, dark: t.dark, pageBg: t.pageBg || '', secondary: t.secondary || '',
+  badge: t.badge || '', logoEmoji: t.logoEmoji || '', ornament: t.ornament || '', lights: !!t.lights, iconTint: !!t.iconTint,
   banner: { enabled: !!t.banner?.enabled && !!t.banner?.text, text: t.banner?.text || '', link: t.banner?.link || '' },
   effect: t.effect || 'none', effectIntensity: t.effectIntensity || 'low', updatedAt: t.updatedAt,
 });
@@ -41,7 +42,10 @@ exports.list = async (req, res) => {
 function clean(b, partial = false) {
   const out = {};
   const str = (k, max) => { if (b[k] !== undefined) out[k] = String(b[k] ?? '').trim().slice(0, max); };
-  str('name', 60); str('emoji', 8);
+  str('name', 60); str('emoji', 8); str('badge', 30); str('logoEmoji', 8); str('ornament', 8);
+  if (b.lights !== undefined) out.lights = !!b.lights;
+  if (b.iconTint !== undefined) out.iconTint = !!b.iconTint;
+  if (b.secondary !== undefined) { if (b.secondary && !HEX.test(String(b.secondary))) return { error: 'Green replacement must be a colour like #2e7d32' }; out.secondary = b.secondary ? String(b.secondary) : ''; }
   for (const k of ['primary', 'accent', 'dark']) if (b[k] !== undefined) { if (!HEX.test(String(b[k]))) return { error: `${k} must be a colour like #d32f2f` }; out[k] = String(b[k]); }
   if (b.pageBg !== undefined) { if (b.pageBg && !HEX.test(String(b.pageBg))) return { error: 'Page tint must be a colour like #fff5f5' }; out.pageBg = b.pageBg ? String(b.pageBg) : ''; }
   if (b.banner !== undefined) out.banner = { enabled: b.banner?.enabled !== false, text: String(b.banner?.text || '').trim().slice(0, 140), link: String(b.banner?.link || '').trim().slice(0, 300) };

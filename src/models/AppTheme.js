@@ -11,6 +11,14 @@ const schema = new mongoose.Schema({
   accent:  { type: String, default: '#4f46e5' },   // secondary / Express colour
   dark:    { type: String, default: '#0b1928' },   // headers, dark surfaces
   pageBg:  { type: String, default: '' },          // optional soft page tint (blank = normal)
+  secondary: { type: String, default: '' },        // optional: recolours the app's green (blank = keep Eptomart green)
+
+  // Festive "properties" (all optional)
+  badge:     { type: String, trim: true, maxlength: 30, default: '' },   // pill beside the logo, e.g. "🎄 Holiday Season"
+  logoEmoji: { type: String, trim: true, maxlength: 8, default: '' },    // perched on the logo corner, e.g. 🎅
+  ornament:  { type: String, trim: true, maxlength: 8, default: '' },    // tiny festive icon on every category icon, e.g. ⭐
+  lights:    { type: Boolean, default: false },                            // twinkling string lights under the header
+  iconTint:  { type: Boolean, default: false },                           // category icons use the theme's colours
 
   banner: {
     enabled: { type: Boolean, default: true },

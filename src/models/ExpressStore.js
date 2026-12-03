@@ -71,6 +71,14 @@ const expressStoreSchema = new mongoose.Schema({
   // cannot add items to cart or check out until this is turned off again.
   isPaused: { type: Boolean, default: false },
   pauseMessage: { type: String, trim: true, default: null },
+  // How this store's shop looks to customers (set by the owner or admin). All optional.
+  shopLayout: {
+    view:          { type: String, enum: ['grid', 'list'], default: 'grid' },          // product cards: grid or one-per-row list
+    columns:       { type: Number, enum: [2, 3], default: 2 },                          // grid columns on phones/tablets
+    categoryStyle: { type: String, enum: ['chips', 'sections', 'tiles'], default: 'chips' }, // chips = filter pills, sections = all categories stacked with headings, tiles = picture tiles
+    categoryOrder: { type: [String], default: [] },                                     // names, first = top
+    hiddenCategories: { type: [String], default: [] },                                  // hidden from the shop
+  },
   // Soft-delete flag — archived stores never appear anywhere
   isArchived: { type: Boolean, default: false },
   // Per-store delivery slot configuration. Each store can enable/disable

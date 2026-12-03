@@ -328,6 +328,35 @@ const generateDescription = async (req, res) => {
   return admin.generateProductDescription(req, res);
 };
 
+// GET/PATCH /owner/shop-layout — how this store's shop looks to customers (owner, or admin acting as the store).
+const LAYOUT_VIEWS = ['grid', 'list']; const LAYOUT_CATS = ['chips', 'sections', 'tiles'];
+const layoutOf = (st) => ({ view: st?.shopLayout?.view || 'grid', columns: st?.shopLayout?.columns || 2, categoryStyle: st?.shopLayout?.categoryStyle || 'chips',
+  categoryOrder: st?.shopLayout?.categoryOrder || [], hiddenCategories: st?.shopLayout?.hiddenCategories || [] });
+const getShopLayout = async (req, res) => {
+  try {
+    const st = await ExpressStore.findById(req.manager.store).select('shopLayout').lean();
+    if (!st) return fail(res, 404, 'Store not found');
+    res.json({ success: true, layout: layoutOf(st) });
+  } catch (err) { console.error('[expressOwner.getShopLayout]', err); fail(res, 500, 'Failed to load layout'); }
+};
+const setShopLayout = async (req, res) => {
+  try {
+    const b = req.body || {}; const set = {};
+    if (b.view !== undefined) { if (!LAYOUT_VIEWS.includes(b.view)) return fail(res, 400, 'Choose grid or list'); set['shopLayout.view'] = b.view; }
+    if (b.columns !== undefined) { if (![2, 3].includes(Number(b.columns))) return fail(res, 400, 'Columns must be 2 or 3'); set['shopLayout.columns'] = Number(b.columns); }
+    if (b.categoryStyle !== undefined) { if (!LAYOUT_CATS.includes(b.categoryStyle)) return fail(res, 400, 'Choose chips, sections or tiles'); set['shopLayout.categoryStyle'] = b.categoryStyle; }
+    const names = (v) => [...new Set((Array.isArray(v) ? v : []).map(x => String(x).trim()).filter(Boolean))].slice(0, 100);
+    if (b.categoryOrder !== undefined) set['shopLayout.categoryOrder'] = names(b.categoryOrder);
+    if (b.hiddenCategories !== undefined) set['shopLayout.hiddenCategories'] = names(b.hiddenCategories);
+    if (!Object.keys(set).length) return fail(res, 400, 'Nothing to change');
+    const st = await ExpressStore.findByIdAndUpdate(req.manager.store, { $set: set }, { new: true }).select('shopLayout').lean();
+    if (!st) return fail(res, 404, 'Store not found');
+    try { require('../utils/ttlCache').invalidate(`express:cat:${req.manager.store}`); } catch { /* ignore */ }
+    await audit(req, 'owner.shop-layout', set);
+    res.json({ success: true, layout: layoutOf(st) });
+  } catch (err) { console.error('[expressOwner.setShopLayout]', err); fail(res, 500, 'Failed to save layout'); }
+};
+
 // ── Categories ───────────────────────────────────────────────────────────
 // Visible to a store = shared categories (admin, store: null) + the store's own. Products keep the category NAME.
 const ExpressCategory = require('../models/ExpressCategory');
@@ -945,7 +974,7 @@ const setItemStock = async (req, res) => {
 };
 
 module.exports = {
-  setItemStock, setItemPlu, setItemLimits, generateDescription, listCategories, createCategory, renameCategory, deleteCategory,
+  setItemStock, setItemPlu, setItemLimits, generateDescription, getShopLayout, setShopLayout, listCategories, createCategory, renameCategory, deleteCategory,
   getGst, saveGst,
   getStoreSettings, updateMyDeliverySlots, updateMyDeliveryFee, toggleMyPause, toggleMyOnlineShop,
   adminListApprovals, adminDecideApprovals, adminSetApprovalRequired,

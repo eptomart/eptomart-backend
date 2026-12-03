@@ -497,6 +497,10 @@ const _getOnlineCatalogueUncached = async (req, res) => {
         // separate switches.
         isPaused: !!store.isPaused || !store.isActive, pauseMessage: store.pauseMessage || null,
       },
+      layout: {
+        view: store.shopLayout?.view || 'grid', columns: store.shopLayout?.columns || 2, categoryStyle: store.shopLayout?.categoryStyle || 'chips',
+        categoryOrder: store.shopLayout?.categoryOrder || [], hiddenCategories: store.shopLayout?.hiddenCategories || [],
+      },
       delivery: {
         minOrderForFreeDelivery: feeConfig.minOrderForFreeDelivery,
         deliveryFeeBelowMinimum: feeConfig.deliveryFeeBelowMinimum,

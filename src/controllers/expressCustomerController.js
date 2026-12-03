@@ -271,14 +271,18 @@ const getStatus = async (req, res) => {
 // and disappear automatically with no further action needed.
 const getActiveBanners = async (req, res) => {
   try {
+    // Banners belong to stores: with no (valid) storeId nothing is returned.
+    const storeId = String(req.query.storeId || '');
+    if (!/^[a-f\d]{24}$/i.test(storeId)) return res.json({ success: true, banners: [] });
     const now = new Date();
     const banners = await ExpressBanner.find({
       isActive: true,
       $and: [
         { $or: [{ startAt: null }, { startAt: { $lte: now } }] },
         { $or: [{ endAt: null }, { endAt: { $gte: now } }] },
+        { $or: [{ stores: { $exists: false } }, { stores: { $size: 0 } }, { stores: storeId }] },
       ],
-    }).sort({ sortOrder: 1, createdAt: -1 }).lean();
+    }).sort({ sortOrder: 1, createdAt: -1 }).limit(5).select('-stores').lean();
     res.json({ success: true, banners });
   } catch (err) {
     console.error('[express.getActiveBanners]', err);

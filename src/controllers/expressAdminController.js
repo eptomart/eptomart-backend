@@ -2228,6 +2228,28 @@ const adminBulkSetOnlineListing = async (req, res) => {
 // create a flash-sale banner ahead of time and walk away.
 // ══════════════════════════════════════════════
 
+
+// Each store may show at most MAX_BANNERS_PER_STORE live banners at once (keeps the shop focused).
+const MAX_BANNERS_PER_STORE = 5;
+const parseStoreIds = (v) => {
+  if (v == null || v === '') return [];
+  let arr = v; if (typeof v === 'string') { try { arr = JSON.parse(v); } catch { arr = v.split(','); } }
+  return [...new Set((Array.isArray(arr) ? arr : [arr]).map(String).filter(x => /^[a-f\d]{24}$/i.test(x)))];
+};
+// Returns an error message if making `banner` live would put some store over the limit, else null.
+async function bannerLimitError(banner) {
+  if (!banner.isActive) return null;
+  const now = new Date();
+  const live = await ExpressBanner.find({ _id: { $ne: banner._id }, isActive: true, $or: [{ endAt: null }, { endAt: { $gte: now } }] }).select('stores').lean();
+  const stores = await ExpressStore.find({ isArchived: false }).select('name').lean();
+  const targets = (banner.stores && banner.stores.length) ? stores.filter(s => banner.stores.some(b => String(b) === String(s._id))) : stores;
+  for (const st of targets) {
+    const n = live.filter(b => !b.stores?.length || b.stores.some(x => String(x) === String(st._id))).length;
+    if (n >= MAX_BANNERS_PER_STORE) return `"${st.name}" already has ${MAX_BANNERS_PER_STORE} live banners (the maximum). Turn one off or remove that store from this banner.`;
+  }
+  return null;
+}
+
 // GET /express/admin/banners — admin sees everything, including
 // scheduled-but-not-yet-live and expired banners, so they can manage them.
 const listBanners = async (req, res) => {
@@ -2246,7 +2268,8 @@ const createBanner = async (req, res) => {
     const { title, subtitle, type, gradientFrom, gradientTo, linkTo, ctaText, startAt, endAt, isActive, sortOrder } = req.body;
     if (!title || !title.trim()) return fail(res, 400, 'Title is required');
 
-    const banner = await ExpressBanner.create({
+    const banner = new ExpressBanner({
+      stores: parseStoreIds(req.body.stores),
       title: title.trim(),
       subtitle: subtitle || '',
       type: type || 'custom',
@@ -2261,6 +2284,8 @@ const createBanner = async (req, res) => {
       sortOrder: sortOrder != null ? Number(sortOrder) : 0,
       createdBy: req.user?.name || 'Admin',
     });
+    const limitErr = await bannerLimitError(banner); if (limitErr) return fail(res, 400, limitErr);
+    await banner.save();
 
     await logAudit({ actorType: 'admin', actorName: req.user?.name || 'Admin', action: 'banner.create', meta: { bannerId: banner._id, title: banner.title } });
     res.status(201).json({ success: true, banner });
@@ -2289,6 +2314,8 @@ const updateBanner = async (req, res) => {
     if (isActive !== undefined) banner.isActive = isActive === 'true' || isActive === true;
     if (sortOrder != null) banner.sortOrder = Number(sortOrder);
     if (req.file) banner.image = req.file.path;
+    if (req.body.stores !== undefined) banner.stores = parseStoreIds(req.body.stores);
+    const limitErr = await bannerLimitError(banner); if (limitErr) return fail(res, 400, limitErr);
 
     await banner.save();
     res.json({ success: true, banner });
@@ -2303,6 +2330,7 @@ const toggleBannerActive = async (req, res) => {
     const banner = await ExpressBanner.findById(req.params.bannerId);
     if (!banner) return fail(res, 404, 'Banner not found');
     banner.isActive = !banner.isActive;
+    const limitErr = await bannerLimitError(banner); if (limitErr) return fail(res, 400, limitErr);
     await banner.save();
     res.json({ success: true, banner });
   } catch (err) {

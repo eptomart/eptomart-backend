@@ -39,6 +39,10 @@ const expressBannerSchema = new mongoose.Schema({
   startAt: { type: Date, default: null },
   endAt:   { type: Date, default: null },
 
+  // Stores this banner is shown in. Empty = every store. A banner only ever appears inside a store's
+  // shop (customer has picked / been matched to that store), never on a store-less page.
+  stores: [{ type: mongoose.Schema.Types.ObjectId, ref: 'ExpressStore' }],
+
   isActive:  { type: Boolean, default: true },
   sortOrder: { type: Number, default: 0 }, // lower shows first
 

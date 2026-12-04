@@ -137,6 +137,9 @@ const koyambeduSettingsSchema = new mongoose.Schema({
       // Hub-wise offer radius (km). null/blank = use the default "Within km" of the offer.
       freeDeliveryKm: { type: Number, default: null, min: 0 },
       freePlatformKm: { type: Number, default: null, min: 0 },
+      // Hub-wise delivery charge by distance, e.g. [{upToKm:5,charge:0},{upToKm:10,charge:60},{upToKm:20,charge:120}].
+      // First tier whose upToKm >= distance applies. Empty = the standard slabs (unchanged). Beyond the last tier → standard slabs.
+      deliveryTiers: { type: [{ _id: false, upToKm: { type: Number, required: true, min: 0 }, charge: { type: Number, required: true, min: 0 } }], default: [] },
     }],
     default: [],
   },
@@ -178,9 +181,22 @@ koyambeduSettingsSchema.statics.distanceFromNearestHub = async function(lat, lng
   let best = null;
   for (const h of hubs) {
     const d = _hav(lat, lng, h.lat, h.lng);
-    if (!best || d < best.distanceKm) best = { distanceKm: d, hubName: h.name, hub: { freeDeliveryKm: h.freeDeliveryKm ?? null, freePlatformKm: h.freePlatformKm ?? null } };
+    if (!best || d < best.distanceKm) best = { distanceKm: d, hubName: h.name, hub: { freeDeliveryKm: h.freeDeliveryKm ?? null, freePlatformKm: h.freePlatformKm ?? null, deliveryTiers: h.deliveryTiers || [] } };
   }
   return best;
+};
+
+/** Delivery tiers of a hub by name (used when an order is re-priced later). */
+koyambeduSettingsSchema.statics.tiersForHub = async function(hubName) {
+  if (!hubName) return [];
+  const doc = await this.findOne({ key: 'global' }).select('hubs').lean();
+  return (doc?.hubs || []).find(h => h.name === hubName)?.deliveryTiers || [];
+};
+/** Charge for a distance from a hub's tiers → number, or null when no tier applies. */
+koyambeduSettingsSchema.statics.tierCharge = function(tiers, distanceKm) {
+  const sorted = [...(tiers || [])].sort((a, b) => a.upToKm - b.upToKm);
+  const t = sorted.find(x => distanceKm <= x.upToKm);
+  return t ? Number(t.charge) : null;
 };
 
 /** Get the global settings doc (creates if missing) */

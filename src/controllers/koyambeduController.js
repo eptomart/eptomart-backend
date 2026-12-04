@@ -197,7 +197,7 @@ const summarizeCartForDeliveryFee = (items) => {
  * Normal (non-small) orders are completely unaffected: standard ₹125-per-4km
  * delivery, ₹75 flat platform fee, no packing charge — exactly as before.
  */
-const computeKoyambeduCharges = (distanceKm, cartSummary) => {
+const computeKoyambeduCharges = (distanceKm, cartSummary, hubTiers) => {
   const isLight = !!cartSummary && (
     cartSummary.bunchCount > 0
       ? (cartSummary.bunchCount <= 10 && cartSummary.nonBunchWeightKg <= 5)
@@ -215,6 +215,9 @@ const computeKoyambeduCharges = (distanceKm, cartSummary) => {
     deliveryCharge = Math.ceil(distanceKm / 4) * 125;
     originalDeliveryCharge = null;
   }
+  // Hub-wise distance tiers (admin-configured) replace the delivery charge when one matches
+  const tier = KoyambeduSettings.tierCharge(hubTiers, distanceKm);
+  if (tier !== null) { deliveryCharge = tier; originalDeliveryCharge = null; }
 
   return {
     isSmallOrder,
@@ -552,7 +555,7 @@ const checkDeliveryAvailability = async (req, res) => {
       charges = { deliveryCharge: comboCharge.charge, originalDeliveryCharge: undefined, platformFee: 0, originalPlatformFee: undefined, packingCharge: 0, isSmallOrder: false };
     }
   }
-  if (!charges) charges = computeKoyambeduCharges(distanceKm, cartSummary);
+  if (!charges) charges = computeKoyambeduCharges(distanceKm, cartSummary, nearHub?.deliveryTiers);
 
   // Preview the platform fee discount too, so the number shown before
   // payment matches what placeOrder will actually charge (assumes the
@@ -1125,7 +1128,7 @@ const placeOrder = async (req, res) => {
     // Uses its own bunch-count/non-bunch-weight summary, kept separate from
     // `totalWeightKg` above (which stays exactly as-is for the unrelated
     // 1kg minimum-order-quantity gate).
-    charges = computeKoyambeduCharges(distanceKm, summarizeCartForDeliveryFee(cart.items));
+    charges = computeKoyambeduCharges(distanceKm, summarizeCartForDeliveryFee(cart.items), nearHub?.deliveryTiers);
   }
   let { deliveryCharge, originalDeliveryCharge, platformFee, originalPlatformFee, packingCharge, isSmallOrder } = charges;
   const offersCfg = await KoyambeduSettings.getOffers();
@@ -1932,7 +1935,7 @@ const priceAmendmentRequest = async (order, requestedItems) => {
       })),
     ];
 
-    newCharges = computeKoyambeduCharges(order.pricing.deliveryDistance || 0, summarizeCartForDeliveryFee(combinedForWeight));
+    newCharges = computeKoyambeduCharges(order.pricing.deliveryDistance || 0, summarizeCartForDeliveryFee(combinedForWeight), await KoyambeduSettings.tiersForHub(order.pricing.deliveryHub));
     if (order.pricing.feeDiscount) newCharges = applyFeeDiscount(newCharges, order.pricing.feeDiscount);
     if (!newCharges.isSmallOrder) {
       willExceedSmallOrder = true;
@@ -2165,11 +2168,11 @@ const priceAddressChange = async (order, body) => {
   }
   const pmap = new Map(products.map(p => [String(p._id), p]));
 
-  const { distanceKm, hubName } = await KoyambeduSettings.distanceFromNearestHub(Number(loc.lat), Number(loc.lng));
+  const { distanceKm, hubName, hub: nearHub2 } = await KoyambeduSettings.distanceFromNearestHub(Number(loc.lat), Number(loc.lng));
   const summary = summarizeCartForDeliveryFee(liveItems.map(it => ({
     unit: it.unit, quantity: it.confirmedQty ?? it.quantity, product: pmap.get(String(it.product)) || null,
   })));
-  let charges = computeKoyambeduCharges(distanceKm, summary);
+  let charges = computeKoyambeduCharges(distanceKm, summary, nearHub2?.deliveryTiers);
 
   const p0 = order.pricing || {};
   // Keep whatever platform-fee discount the customer already got. Only when

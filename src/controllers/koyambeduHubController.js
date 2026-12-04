@@ -13,7 +13,7 @@ exports.list = async (req, res) => {
     const stores = await ExpressStore.find({ isArchived: false }).select('name city address location isActive').sort({ name: 1 }).lean();
     res.json({
       success: true,
-      hubs: (doc.hubs || []).map(h => ({ _id: h._id, name: h.name, lat: h.lat, lng: h.lng, expressStore: h.expressStore || null, isActive: h.isActive !== false, freeDeliveryKm: h.freeDeliveryKm ?? null, freePlatformKm: h.freePlatformKm ?? null })),
+      hubs: (doc.hubs || []).map(h => ({ _id: h._id, name: h.name, lat: h.lat, lng: h.lng, expressStore: h.expressStore || null, isActive: h.isActive !== false, freeDeliveryKm: h.freeDeliveryKm ?? null, freePlatformKm: h.freePlatformKm ?? null, deliveryTiers: h.deliveryTiers || [] })),
       expressStores: stores.map(s => ({ _id: s._id, name: s.name, city: s.city, address: s.address, lat: s.location?.lat, lng: s.location?.lng, isActive: s.isActive })),
     });
   } catch (e) { console.error('[hubs.list]', e); res.status(500).json({ success: false, message: 'Failed to load hubs' }); }
@@ -42,7 +42,18 @@ exports.save = async (req, res) => {
       for (const [lbl, v] of [['Free delivery km', fd], ['Free platform fee km', fp]]) {
         if (v !== null && !(v >= 0 && v <= 500)) return res.status(400).json({ success: false, message: `"${name}": ${lbl} must be 0–500` });
       }
-      hubs.push({ name, lat, lng, expressStore: st ? st._id : null, isActive: h.isActive !== false, freeDeliveryKm: fd, freePlatformKm: fp });
+      // Delivery tiers: [{ upToKm, charge }] — strictly increasing distances, charge ≥ 0 (0 = free)
+      const tiers = [];
+      for (const t of (Array.isArray(h.deliveryTiers) ? h.deliveryTiers : [])) {
+        if (t.upToKm === '' || t.upToKm == null) continue;
+        const upToKm = Number(t.upToKm), charge = Number(t.charge === '' || t.charge == null ? 0 : t.charge);
+        if (!(upToKm > 0 && upToKm <= 500)) return res.status(400).json({ success: false, message: `"${name}": each tier needs a distance between 0 and 500 km` });
+        if (!(charge >= 0 && charge <= 100000)) return res.status(400).json({ success: false, message: `"${name}": tier charge must be 0 or more` });
+        tiers.push({ upToKm, charge });
+      }
+      tiers.sort((a, b) => a.upToKm - b.upToKm);
+      for (let i = 1; i < tiers.length; i++) if (tiers[i].upToKm === tiers[i - 1].upToKm) return res.status(400).json({ success: false, message: `"${name}": two tiers end at ${tiers[i].upToKm} km` });
+      hubs.push({ name, lat, lng, deliveryTiers: tiers, expressStore: st ? st._id : null, isActive: h.isActive !== false, freeDeliveryKm: fd, freePlatformKm: fp });
     }
     const doc = await KoyambeduSettings.findOneAndUpdate({ key: 'global' }, { $set: { hubs } }, { upsert: true, new: true, setDefaultsOnInsert: true });
     res.json({ success: true, hubs: doc.hubs });

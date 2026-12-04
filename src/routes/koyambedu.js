@@ -382,6 +382,10 @@ router.post ('/admin/orders/:orderId/apply-price-revision', protectSuperAdmin, c
 router.get('/admin/reports/order-report',            protectAdmin, ctrl.adminOrderReport);
 router.get('/admin/reports/product-consolidation',   protectAdmin, ctrl.adminProductConsolidationReport);
 router.get('/admin/reports/cashflow',                protectAdmin, ctrl.adminCashflowReport);
+const customReport = require('../controllers/koyambeduReportController');
+router.get('/admin/reports/custom',                  protectAdmin, customReport.run);
+router.get('/admin/reports/custom/export',           protectAdmin, customReport.exportFile);
+router.get('/admin/reports/custom/options',          protectAdmin, customReport.options);
 
 // ── SuperAdmin: wipe all Koyambedu data ──────
 router.delete('/admin/wipe-all', protectSuperAdmin, ctrl.adminWipeAll);

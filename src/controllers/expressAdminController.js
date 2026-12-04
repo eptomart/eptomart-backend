@@ -1932,6 +1932,37 @@ const adminListOnlineCatalog = async (req, res) => {
   }
 };
 
+// ── Categories for the admin Create-product form ──
+// Same list the store owners manage: shared (admin) categories + the target store's own. "Combos" is always offered.
+const ExpressCategory = require('../models/ExpressCategory');
+const catRx = (n) => new RegExp(`^${String(n).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+async function ensureAdminCategory(storeId, name) {
+  const n = String(name || '').trim().slice(0, 60);
+  if (!n) return null;
+  const hit = await ExpressCategory.findOne({ name: catRx(n), $or: [{ store: null }, ...(storeId ? [{ store: storeId }] : [])] }).lean();
+  if (hit) return hit.name;
+  try { return (await ExpressCategory.create({ name: n, store: storeId || null, createdBy: 'admin' })).name; }
+  catch (e) { if (e.code === 11000) return n; throw e; }
+}
+// GET /express/admin/categories?store=<id>
+const listAdminCategories = async (req, res) => {
+  try {
+    const store = req.query.store || null;
+    const cats = await ExpressCategory.find({ isActive: true, $or: [{ store: null }, ...(store ? [{ store }] : [])] }).sort({ sortOrder: 1, name: 1 }).lean();
+    res.json({ success: true, categories: cats.map(c => ({ _id: c._id, name: c.name, shared: !c.store })) });
+  } catch (err) { console.error('[express.listAdminCategories]', err.message); fail(res, 500, 'Failed to load categories'); }
+};
+// POST /express/admin/categories { name, store? } — store omitted = shared with every store
+const createAdminCategory = async (req, res) => {
+  try {
+    const name = String(req.body?.name || '').trim();
+    if (!name) return fail(res, 400, 'Enter a category name');
+    if (name.length > 60) return fail(res, 400, 'Category name is too long');
+    const saved = await ensureAdminCategory(req.body?.store || null, name);
+    res.status(201).json({ success: true, category: { name: saved, shared: !req.body?.store } });
+  } catch (err) { console.error('[express.createAdminCategory]', err.message); fail(res, 500, 'Failed to create category'); }
+};
+
 // POST /express/admin/products/native — admin creates a standalone product
 // or a combo entirely within Express. NEVER touches Koyambedu Daily's
 // catalog, collection, or create endpoints in any way — this is a fully
@@ -1972,7 +2003,7 @@ const createNativeProduct = async (req, res) => {
       name: name.trim(),
       description: description || '',
       unit: unit || 'kg',
-      category: category || null,
+      category: (await ensureAdminCategory(ownerStore || null, category)) || null,
       image: image || null,
       isWeightBased, unitsPerKg,
       procurementBaseCost: Number(procurementBaseCost),
@@ -2424,6 +2455,7 @@ const assignStoreOwner = async (req, res) => {
 };
 
 module.exports = {
+  listAdminCategories, createAdminCategory,
   listStores, createStore, updateStore, toggleStoreActive, toggleOnlineShop, togglePauseStore, archiveStore,
   updateDeliverySlots, updateDeliveryFeeConfig,
   getHoldWaitlist, markWaitlistCalledBack,

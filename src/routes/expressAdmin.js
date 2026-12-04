@@ -53,6 +53,8 @@ router.patch ('/products/:productId/plu',            protectAdmin, ctrl.adminSet
 // native + Koyambedu-linked) powers the combo-contents picker.
 router.get ('/products/native/search', protectAdmin, ctrl.searchExpressProducts);
 router.post('/products/native',        protectAdmin, ctrl.createNativeProduct);
+router.get ('/categories',             protectAdmin, ctrl.listAdminCategories);
+router.post('/categories',             protectAdmin, ctrl.createAdminCategory);
 router.post('/products/generate-description', protectAdmin, ctrl.generateProductDescription);
 
 // Store Products (per-store availability + stock)

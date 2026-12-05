@@ -759,6 +759,7 @@ const deleteProduct = async (req, res) => {
     const product = await ExpressProduct.findByIdAndDelete(productId);
     if (!product) return fail(res, 404, 'Product not found');
     await ExpressStoreProduct.deleteMany({ product: productId });
+    await ExpressOnlineListing.deleteMany({ product: productId }).catch(() => {});   // no orphan online listings
     res.json({ success: true, message: 'Product deleted' });
   } catch (err) {
     console.error('[express.deleteProduct]', err);

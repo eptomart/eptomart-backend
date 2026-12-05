@@ -220,6 +220,23 @@ const uploadImage = async (req, res) => {
   res.json({ success: true, url });
 };
 
+// DELETE /owner/products/:productId — permanently delete a product THIS store created (never a shared one).
+// Removes it from this store's shelf, online listing and any carts; past orders keep their own snapshot of the name/price.
+const deleteOwnProduct = async (req, res) => {
+  try {
+    const storeId = String(req.manager.store);
+    const product = await ExpressProduct.findOne({ _id: req.params.productId, ownerStore: storeId, koyambeduProduct: { $exists: false } });
+    if (!product) return fail(res, 404, 'Product not found (you can only delete products you created)');
+    await ExpressOnlineListing.deleteMany({ product: product._id });
+    await ExpressStoreProduct.deleteMany({ product: product._id });
+    try { await require('../models/ExpressCart').updateMany({ 'items.product': product._id }, { $pull: { items: { product: product._id } } }); } catch { /* carts are best-effort */ }
+    await ExpressProduct.deleteOne({ _id: product._id });
+    try { require('../utils/ttlCache').invalidate(`express:cat:${storeId}`); } catch { /* ignore */ }
+    await audit(req, 'owner.delete-product', { productId: product._id, name: product.name });
+    res.json({ success: true });
+  } catch (err) { console.error('[expressOwner.deleteOwnProduct]', err); fail(res, 500, 'Failed to delete product'); }
+};
+
 // DELETE /owner/items/:productId — take an item out of MY store (hides it
 // online and removes it from the store's catalogue). Shared products stay
 // untouched for every other store; stock history is kept in the logs.
@@ -1006,7 +1023,7 @@ module.exports = {
   adminListApprovals, adminDecideApprovals, adminSetApprovalRequired,
   listTeam, addTeamMember, updateTeamMember, removeTeamMember, getAlerts, setAlerts,
   ownerAccess,
-  listCatalog, saveItem, createOwnProduct, updateOwnProduct, uploadImage, removeItem,
+  listCatalog, saveItem, createOwnProduct, updateOwnProduct, deleteOwnProduct, uploadImage, removeItem,
   listMyPOSUsers, createMyPOSUser, updateMyPOSUser,
   myAccounts, myExpenses, addMyExpense, deleteMyExpense, overview,
   adminStoreAccounts,

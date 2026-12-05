@@ -74,6 +74,7 @@ router.patch ('/owner/categories/:id',      ...ownerO, owner.renameCategory);
 router.delete('/owner/categories/:id',      ...ownerO, owner.deleteCategory);
 router.post ('/owner/items/:productId/stock', ...ownerO, owner.setItemStock);
 router.patch('/owner/products/:productId',  ...ownerO, owner.updateOwnProduct);
+router.delete('/owner/products/:productId', ...ownerO, owner.deleteOwnProduct);
 router.get  ('/owner/pos-users',            ...ownerO, owner.listMyPOSUsers);
 router.post ('/owner/pos-users',            ...ownerO, owner.createMyPOSUser);
 router.patch('/owner/pos-users/:posUserId', ...ownerO, owner.updateMyPOSUser);

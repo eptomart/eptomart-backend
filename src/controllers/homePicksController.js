@@ -58,7 +58,7 @@ const getPublicPicks = async (req, res) => {
       if (mine.length) {
         const st = await ExpressStore.findOne({ _id: storeId, isActive: true, isArchived: false, isPaused: { $ne: true }, onlineShopEnabled: { $ne: false } }).select('_id').lean();
         if (st) stores[storeId] = true;
-        const sps = await ExpressStoreProduct.find({ store: storeId, product: { $in: mine.map(l => l.product).filter(Boolean) } }).select('product stockQty approval').lean();
+        const sps = await ExpressStoreProduct.find({ store: storeId, product: { $in: mine.map(l => l.product).filter(Boolean) } }).select('product stockQty approval minQtyOverride').lean();
         spByKey = Object.fromEntries(sps.map(sp => [String(sp.product), sp]));
       }
     }
@@ -89,7 +89,7 @@ const getPublicPicks = async (req, res) => {
           image: native ? (disp?.image || null) : primaryImg(disp?.images),
           price: l.price, mrp: l.mrp && l.mrp > l.price ? l.mrp : null,
           discountPercent: l.mrp && l.mrp > l.price ? Math.round(((l.mrp - l.price) / l.mrp) * 100) : 0,
-          unit: l.product.unit, chip: 'Today', quickAdd: true, minQty: l.product.minOrderQty || 0.25,
+          unit: l.product.unit, chip: 'Today', quickAdd: true, minQty: (() => { const m = Number(sp.minQtyOverride ?? l.product.minOrderQty); return m > 0 ? m : (l.product.unit === 'kg' ? 0.25 : 1); })(),
         });
       }
     }

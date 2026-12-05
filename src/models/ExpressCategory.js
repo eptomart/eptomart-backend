@@ -6,6 +6,7 @@ const mongoose = require('mongoose');
 const schema = new mongoose.Schema({
   name:      { type: String, required: true, trim: true, maxlength: 60 },
   store:     { type: mongoose.Schema.Types.ObjectId, ref: 'ExpressStore', default: null, index: true },
+  image:     { type: String, default: null },   // category photo shown on the shop's tiles
   sortOrder: { type: Number, default: 0 },
   isActive:  { type: Boolean, default: true },
   createdBy: { type: String, default: null },

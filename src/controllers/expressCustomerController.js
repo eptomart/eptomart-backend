@@ -427,6 +427,9 @@ const _getOnlineCatalogueUncached = async (req, res) => {
     // itself is still correctly blocked either way (see priceCart).
     const store = await ExpressStore.findOne({ _id: storeId, isArchived: false, onlineShopEnabled: true });
     if (!store) return fail(res, 404, 'Store not found or inactive');
+    // Category photos set by the owner (name → image) for the shop's category tiles
+    let categoryImages = {};
+    try { if (require('mongoose').connection.readyState !== 1) throw new Error('db'); const cats = await require('../models/ExpressCategory').find({ store: storeId, isActive: true, image: { $nin: [null, ''] } }).select('name image').lean(); categoryImages = Object.fromEntries((cats || []).map(c => [c.name, c.image])); } catch { /* optional */ }
 
     let listings = await ExpressOnlineListing.find({ store: storeId, isEnabled: true, price: { $ne: null } })
       .populate({ path: 'koyambeduProduct', select: 'name nameTamil description images category', populate: { path: 'category', select: 'name' } })
@@ -504,6 +507,7 @@ const _getOnlineCatalogueUncached = async (req, res) => {
       layout: {
         view: store.shopLayout?.view || 'grid', columns: store.shopLayout?.columns || 2, categoryStyle: store.shopLayout?.categoryStyle || 'chips',
         categoryOrder: store.shopLayout?.categoryOrder || [], hiddenCategories: store.shopLayout?.hiddenCategories || [],
+        categoryImages,
       },
       delivery: {
         minOrderForFreeDelivery: feeConfig.minOrderForFreeDelivery,

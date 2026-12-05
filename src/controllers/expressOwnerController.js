@@ -343,14 +343,16 @@ const createOwnProduct = async (req, res) => {
 // PATCH /owner/products/:productId — edit only a product this owner created.
 const updateOwnProduct = async (req, res) => {
   try {
-    const product = await ExpressProduct.findOne({ _id: req.params.productId, ownerStore: req.manager.store });
+    const unitOnly = !!req.manager.isAdmin && Object.keys(req.body || {}).every(k => k === 'unit');
+    // Owners edit only products they created; an admin may also change the unit of a shared product (affects every store using it).
+    const product = await ExpressProduct.findOne(unitOnly ? { _id: req.params.productId } : { _id: req.params.productId, ownerStore: req.manager.store });
     if (!product) return fail(res, 404, 'Product not found (you can only edit products you created)');
     const b = req.body;
     if (b.name != null && String(b.name).trim()) product.name = String(b.name).trim();
     if (b.description != null) product.description = b.description;
     if (b.category != null) product.category = (await ensureCategory(String(req.manager.store), b.category)) || null;
     if (b.image != null) product.image = b.image || null;
-    if (b.unit && UNITS.includes(b.unit)) { product.unit = b.unit; product.isWeightBased = ['kg', 'gram'].includes(b.unit); }
+    if (b.unit && UNITS.includes(b.unit)) { product.unit = b.unit; product.isWeightBased = isWeightUnit(b.unit); }
     if (b.procurementBaseCost !== undefined && b.procurementBaseCost !== '' && Number(b.procurementBaseCost) >= 0) product.procurementBaseCost = Number(b.procurementBaseCost);
     if (b.isActive != null) product.isActive = !!b.isActive;
     const gstBad = validGstFields(b); if (gstBad) return fail(res, 400, gstBad);
@@ -444,7 +446,7 @@ const listCategories = async (req, res) => {
     if (used.length) { for (const n of used) { try { await ExpressCategory.create({ name: String(n).trim(), store: storeId }); } catch { /* duplicate */ } } cats = await visibleCats(storeId); }
     const counts = await ExpressProduct.aggregate([{ $match: { category: { $in: cats.map(c => c.name) }, isActive: { $ne: false }, $or: [{ ownerStore: null }, { ownerStore: new (require('mongoose').Types.ObjectId)(storeId) }] } }, { $group: { _id: '$category', n: { $sum: 1 } } }]);
     const by = Object.fromEntries(counts.map(c => [c._id, c.n]));
-    res.json({ success: true, isAdmin: !!req.manager.isAdmin, categories: cats.map(c => ({ _id: c._id, name: c.name, shared: false, editable: true, productCount: by[c.name] || 0 })) });
+    res.json({ success: true, isAdmin: !!req.manager.isAdmin, categories: cats.map(c => ({ _id: c._id, name: c.name, image: c.image || null, shared: false, editable: true, productCount: by[c.name] || 0 })) });
   } catch (err) { console.error('[expressOwner.listCategories]', err); fail(res, 500, 'Failed to load categories'); }
 };
 
@@ -479,15 +481,23 @@ const renameCategory = async (req, res) => {
     const storeId = String(req.manager.store);
     const cat = await ExpressCategory.findById(req.params.id);
     if (!cat || String(cat.store) !== storeId) return fail(res, 404, 'Category not found');
-    const name = String(req.body?.name || '').trim();
+    if (req.body?.image !== undefined) cat.image = req.body.image ? String(req.body.image).slice(0, 500) : null;   // photo change / remove
+    const hasName = req.body?.name !== undefined;
+    const name = hasName ? String(req.body.name || '').trim() : cat.name;
     if (!name) return fail(res, 400, 'Enter a category name');
-    const dup = await ExpressCategory.findOne({ _id: { $ne: cat._id }, name: nameRx(name), store: cat.store }).lean();
-    if (dup) return fail(res, 409, `"${dup.name}" already exists`);
-    const old = cat.name; cat.name = name; await cat.save();
-    const scope = { ownerStore: cat.store };   // only THIS store's own products follow the rename
-    await ExpressProduct.updateMany({ koyambeduProduct: { $exists: false }, category: old, ...scope }, { $set: { category: name } });
+    const old = cat.name;
+    if (name !== old) {
+      const dup = await ExpressCategory.findOne({ _id: { $ne: cat._id }, name: nameRx(name), store: cat.store }).lean();
+      if (dup) return fail(res, 409, `"${dup.name}" already exists`);
+      cat.name = name;
+    }
+    await cat.save();
+    if (name !== old) {
+      const scope = { ownerStore: cat.store };   // only THIS store's own products follow the rename
+      await ExpressProduct.updateMany({ koyambeduProduct: { $exists: false }, category: old, ...scope }, { $set: { category: name } });
+    }
     try { require('../utils/ttlCache').invalidate(`express:cat:${storeId}`); } catch { /* ignore */ }
-    res.json({ success: true, category: { _id: cat._id, name } });
+    res.json({ success: true, category: { _id: cat._id, name, image: cat.image || null } });
   } catch (err) {
     if (err.code === 11000) return fail(res, 409, 'That category already exists');
     console.error('[expressOwner.renameCategory]', err); fail(res, 500, 'Failed to rename category');

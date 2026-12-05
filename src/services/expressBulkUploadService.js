@@ -3,8 +3,8 @@
 const { Readable } = require('stream');
 const lists = require('./koyambeduListImportService');
 
-const EXPRESS_UNITS = ['kg', 'gram', 'piece', 'bunch', 'litre', 'dozen'];
-const UNIT_MAP = { kg: 'kg', g: 'gram', gram: 'gram', piece: 'piece', bunch: 'bunch', l: 'litre', litre: 'litre', dozen: 'dozen', box: 'piece' };
+const EXPRESS_UNITS = ['kg', 'gram', 'piece', 'bunch', 'litre', 'dozen', 'string'];
+const UNIT_MAP = { kg: 'kg', g: 'gram', gram: 'gram', piece: 'piece', bunch: 'bunch', l: 'litre', litre: 'litre', dozen: 'dozen', string: 'string', box: 'piece' };
 const toUnit = (u) => UNIT_MAP[lists.normUnit(u)] || (EXPRESS_UNITS.includes(String(u || '').toLowerCase()) ? String(u).toLowerCase() : '');
 
 const HEAD = {

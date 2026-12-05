@@ -63,7 +63,7 @@ const expressProductSchema = new mongoose.Schema({
   // Koyambedu Daily prices the same underlying product.
   unit: {
     type: String,
-    enum: ['kg', 'gram', 'piece', 'bunch', 'litre', 'dozen'],
+    enum: ['kg', 'gram', 'piece', 'bunch', 'litre', 'dozen', 'string'],
     required: true,
   },
   isWeightBased: { type: Boolean, default: true },

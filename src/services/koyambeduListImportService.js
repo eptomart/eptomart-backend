@@ -11,7 +11,7 @@ const UNIT_ALIASES = {
   g: 'g', gm: 'g', gms: 'g', gram: 'g', grams: 'g', 'கிராம்': 'g',
   bunch: 'bunch', bunches: 'bunch', 'கட்டு': 'bunch',
   pc: 'piece', pcs: 'piece', piece: 'piece', pieces: 'piece', nos: 'piece', no: 'piece',
-  box: 'box', boxes: 'box', dozen: 'dozen', doz: 'dozen', l: 'l', ltr: 'l', litre: 'l', liter: 'l',
+  string: 'string', strings: 'string', box: 'box', boxes: 'box', dozen: 'dozen', doz: 'dozen', l: 'l', ltr: 'l', litre: 'l', liter: 'l',
 };
 const normUnit = (u) => UNIT_ALIASES[String(u || '').trim().toLowerCase().replace(/\.$/, '')] || '';
 
@@ -19,7 +19,7 @@ const normUnit = (u) => UNIT_ALIASES[String(u || '').trim().toLowerCase().replac
 function splitQty(text) {
   let t = String(text || '').replace(/[•*•]+/g, ' ').replace(/^\s*\d+[.)]\s+(?=\D)/, '').trim();
   let qty = null, unit = '';
-  const u = '(kg|kgs|kilo|kilos|kilogram|g|gm|gms|gram|grams|bunch|bunches|pcs|pc|piece|pieces|nos|box|boxes|dozen|doz|ltr|litre|liter|l)';
+  const u = '(string|strings|kg|kgs|kilo|kilos|kilogram|g|gm|gms|gram|grams|bunch|bunches|pcs|pc|piece|pieces|nos|box|boxes|dozen|doz|ltr|litre|liter|l)';
   let m = t.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*${u}\\b`, 'i'));
   if (m) { qty = parseFloat(m[1]); unit = normUnit(m[2]); t = t.replace(m[0], ' '); }
   else if ((m = t.match(/[-:–]\s*(\d+(?:\.\d+)?)\s*$/)) || (m = t.match(/\s(\d+(?:\.\d+)?)\s*$/)) || (m = t.match(/^(\d+(?:\.\d+)?)\s+(?=\D)/))) {

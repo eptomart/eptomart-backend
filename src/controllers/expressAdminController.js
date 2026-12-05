@@ -1788,7 +1788,7 @@ const adminGetCarts = async (req, res) => {
 // closest Express unit so quantity logic (isWeightBased, kg-stepper, etc.)
 // keeps working for products that have never been manually linked before.
 const KOYAMBEDU_TO_EXPRESS_UNIT = {
-  kg: 'kg', g: 'gram', piece: 'piece', bunch: 'bunch', dozen: 'dozen', litre: 'litre',
+  kg: 'kg', g: 'gram', piece: 'piece', bunch: 'bunch', dozen: 'dozen', litre: 'litre', string: 'string',
   pack: 'piece', leaf: 'piece', box: 'piece', bag: 'piece', crate: 'piece',
 };
 const WEIGHT_BASED_EXPRESS_UNITS = new Set(['kg', 'gram', 'litre']);

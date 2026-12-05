@@ -49,7 +49,7 @@ async function audit(req, action, meta = {}) {
   try { await ExpressAuditLog.create({ actorType: 'store_manager', actorName: req.manager.name, action, store: req.manager.store, meta }); } catch (_) { /* never break the request */ }
 }
 
-const UNITS = ['kg', 'gram', 'piece', 'bunch', 'litre', 'dozen'];
+const UNITS = ['kg', 'gram', 'piece', 'bunch', 'litre', 'dozen', 'string'];
 
 // ── Catalogue ────────────────────────────────────────────────────────────
 
@@ -235,6 +235,37 @@ const deleteOwnProduct = async (req, res) => {
     await audit(req, 'owner.delete-product', { productId: product._id, name: product.name });
     res.json({ success: true });
   } catch (err) { console.error('[expressOwner.deleteOwnProduct]', err); fail(res, 500, 'Failed to delete product'); }
+};
+
+// POST /owner/items/bulk-delete { productIds: [] } — delete many at once.
+// Products THIS store created are deleted for good; shared (Koyambedu / company) products are only removed from this store.
+const bulkDelete = async (req, res) => {
+  try {
+    const storeId = String(req.manager.store);
+    const ids = [...new Set((Array.isArray(req.body?.productIds) ? req.body.productIds : []).map(String))].slice(0, 500);
+    if (!ids.length) return fail(res, 400, 'Select at least one product');
+    const ExpressCart = require('../models/ExpressCart');
+    const own = new Set((await ExpressProduct.find({ _id: { $in: ids }, ownerStore: storeId, koyambeduProduct: { $exists: false } }).select('_id').lean()).map(p => String(p._id)));
+    let deleted = 0, removed = 0;
+    for (const id of ids) {
+      if (own.has(id)) {
+        await ExpressOnlineListing.deleteMany({ product: id });
+        await ExpressStoreProduct.deleteMany({ product: id, store: storeId });
+        await ExpressCart.updateMany({ 'items.product': id }, { $pull: { items: { product: id } } }).catch(() => {});
+        await ExpressProduct.deleteOne({ _id: id, ownerStore: storeId });
+        deleted++;
+      } else {
+        const sp = await ExpressStoreProduct.findOne({ store: storeId, product: id });
+        if (!sp) continue;
+        await ExpressOnlineListing.updateMany({ store: storeId, product: id }, { $set: { isEnabled: false } });
+        await ExpressStoreProduct.deleteOne({ _id: sp._id });
+        removed++;
+      }
+    }
+    try { require('../utils/ttlCache').invalidate(`express:cat:${storeId}`); } catch { /* ignore */ }
+    await audit(req, 'owner.bulk-delete', { deleted, removed });
+    res.json({ success: true, deleted, removed });
+  } catch (err) { console.error('[expressOwner.bulkDelete]', err); fail(res, 500, 'Failed to delete the selected products'); }
 };
 
 // DELETE /owner/items/:productId — take an item out of MY store (hides it
@@ -1023,7 +1054,7 @@ module.exports = {
   adminListApprovals, adminDecideApprovals, adminSetApprovalRequired,
   listTeam, addTeamMember, updateTeamMember, removeTeamMember, getAlerts, setAlerts,
   ownerAccess,
-  listCatalog, saveItem, createOwnProduct, updateOwnProduct, deleteOwnProduct, uploadImage, removeItem,
+  listCatalog, saveItem, createOwnProduct, updateOwnProduct, deleteOwnProduct, bulkDelete, uploadImage, removeItem,
   listMyPOSUsers, createMyPOSUser, updateMyPOSUser,
   myAccounts, myExpenses, addMyExpense, deleteMyExpense, overview,
   adminStoreAccounts,

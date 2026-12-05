@@ -70,6 +70,9 @@ const expressStoreSchema = new mongoose.Schema({
   // doesn't vanish confusingly) but see a "we'll be back shortly" banner and
   // cannot add items to cart or check out until this is turned off again.
   isPaused: { type: Boolean, default: false },
+  // Online-only store whose stock never runs out unless the owner/admin stocks an item out. No counter/POS.
+  // Set only by the authorised super admin (see expressStoreMode service).
+  alwaysInStock: { type: Boolean, default: false },
   pauseMessage: { type: String, trim: true, default: null },
   // How this store's shop looks to customers (set by the owner or admin). All optional.
   shopLayout: {

@@ -20,11 +20,12 @@ const login = async (req, res) => {
     const digits = normalizePhone(identifier);
     const looksLikePhone = /^\+?[\d\s-]{10,15}$/.test(identifier) && digits.length === 10;
     const query = looksLikePhone ? { $or: [{ phone: digits }, { username: identifier.toLowerCase() }] } : { username: identifier.toLowerCase() };
-    const posUser = await ExpressPOSUser.findOne(query).select('+pin').populate('store', 'name code address city isActive');
+    const posUser = await ExpressPOSUser.findOne(query).select('+pin').populate('store', 'name code address city isActive alwaysInStock');
     if (!posUser) return res.status(401).json({ success: false, message: 'Invalid mobile number or PIN' });
     if (!posUser.isActive) return res.status(403).json({ success: false, message: 'Your account has been suspended. Contact Admin.' });
     if (posUser.store && posUser.store.isActive === false) return res.status(403).json({ success: false, message: 'Your store is currently switched off. Contact Admin.' });
 
+    if (posUser.store?.alwaysInStock) return res.status(403).json({ success: false, message: 'This store is online-only — counter billing is switched off.' });
     const valid = await posUser.comparePin(pin);
     if (!valid) return res.status(401).json({ success: false, message: 'Invalid mobile number or PIN' });
 

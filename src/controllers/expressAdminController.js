@@ -899,7 +899,7 @@ const addStock = async (req, res) => {
 
     const storeProduct = await ExpressStoreProduct.findOneAndUpdate(
       { store: storeId, product: productId },
-      { $inc: { stockQty: delta }, $setOnInsert: { store: storeId, product: productId, isAvailable: true } },
+      { $inc: { stockQty: delta }, $set: { manualOut: false }, $setOnInsert: { store: storeId, product: productId, isAvailable: true } },
       { new: true, upsert: true, runValidators: true }
     );
 
@@ -931,10 +931,13 @@ const markOutOfStock = async (req, res) => {
     const productIds = Array.isArray(req.body.productIds) ? req.body.productIds.filter(Boolean) : [];
     if (!productIds.length) return fail(res, 400, 'productIds is required');
 
-    const result = await ExpressStoreProduct.updateMany(
-      { store: storeId, product: { $in: productIds }, stockQty: { $gt: 0 } },
-      { $set: { stockQty: 0 } }
-    );
+    const onlineOnly = await require('../services/expressStoreMode').isAlwaysInStock(storeId);
+    const result = onlineOnly
+      ? await ExpressStoreProduct.updateMany({ store: storeId, product: { $in: productIds } }, { $set: { manualOut: true } })
+      : await ExpressStoreProduct.updateMany(
+        { store: storeId, product: { $in: productIds }, stockQty: { $gt: 0 } },
+        { $set: { stockQty: 0 } }
+      );
     await logAudit({
       actorType: 'admin', actorName: req.user?.name || 'Admin', action: 'stock.mark_out_of_stock',
       store: storeId, meta: { productIds, modified: result.modifiedCount ?? result.nModified ?? 0 },

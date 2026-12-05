@@ -165,3 +165,15 @@ exports.template = async (req, res) => {
     res.send(Buffer.from(buf));
   } catch (e) { console.error('[bulkUpload.template]', e); res.status(500).json({ success: false, message: 'Could not build the template' }); }
 };
+
+// PATCH /express/admin/stores/:storeId/always-in-stock { enabled } — only the authorised super admin
+exports.setAlwaysInStock = async (req, res) => {
+  try {
+    const enabled = !!req.body?.enabled;
+    const st = await ExpressStore.findByIdAndUpdate(req.params.storeId, { $set: { alwaysInStock: enabled } }, { new: true }).select('name alwaysInStock').lean();
+    if (!st) return res.status(404).json({ success: false, message: 'Store not found' });
+    const mode = require('../services/expressStoreMode'); mode.clearModeCache(req.params.storeId);
+    try { require('../utils/ttlCache').invalidate('express:cat:'); } catch { /* ignore */ }
+    res.json({ success: true, store: { _id: st._id, name: st.name, alwaysInStock: st.alwaysInStock } });
+  } catch (e) { console.error('[alwaysInStock]', e); res.status(500).json({ success: false, message: 'Could not update the store' }); }
+};

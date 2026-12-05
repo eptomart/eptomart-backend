@@ -61,7 +61,7 @@ const listCatalog = async (req, res) => {
     const out = await callAdmin(admin.adminListOnlineCatalog, { params: { storeId } });
     if (!out.body?.success) { console.error('[expressOwner.listCatalog] admin catalogue failed:', out.status, out.body?.message); return send(res, out); }
 
-    const sps = await ExpressStoreProduct.find({ store: storeId }).select('product isAvailable stockQty priceOverride pluOverride approval costPrice marginMode marginValue autoRefillTo minQtyOverride maxQtyOverride').lean();
+    const sps = await ExpressStoreProduct.find({ store: storeId }).select('product isAvailable manualOut stockQty priceOverride pluOverride approval costPrice marginMode marginValue autoRefillTo minQtyOverride maxQtyOverride').lean();
     const sysQty = Object.fromEntries((await ExpressProduct.find({ _id: { $in: sps.map(x => x.product) } }).select('minOrderQty maxOrderQty').lean()).map(x => [String(x._id), x]));
     const sysPlu = Object.fromEntries((await ExpressProduct.find({ _id: { $in: sps.map(x => x.product) } }).select('plu').lean()).map(x => [String(x._id), x.plu ?? null]));
     const spByProduct = Object.fromEntries(sps.map((s) => [String(s.product), s]));
@@ -98,12 +98,14 @@ const listCatalog = async (req, res) => {
         minQtyCustom: !!(sp && sp.minQtyOverride != null),
         maxQtyCustom: !!(sp && sp.maxQtyOverride != null),
         stockQty: sp ? sp.stockQty : 0,
+        manualOut: !!sp?.manualOut,
         approvalStatus: sp ? (sp.approval?.status || 'approved') : null,
         approvalNote: sp?.approval?.note || null,
         isOwn: !!(it.productId && ownIds.has(String(it.productId))),
       };
     });
-    res.json({ success: true, store: out.body.store, a88Linked: !!linked, items });
+    const alwaysInStock = await require('../services/expressStoreMode').isAlwaysInStock(storeId);
+    res.json({ success: true, store: out.body.store, a88Linked: !!linked, alwaysInStock, items });
   } catch (err) {
     console.error('[expressOwner.listCatalog]', err);
     fail(res, 500, `Failed to load catalogue: ${err.message}`);
@@ -121,7 +123,9 @@ const saveItem = async (req, res) => {
     const offlinePriceIn = req.body.offlinePrice !== undefined ? req.body.offlinePrice : price;
     const onlinePriceIn = req.body.onlinePrice !== undefined ? req.body.onlinePrice : (req.body.offlinePrice !== undefined ? undefined : price);
     // sellOffline = sold at the counter/POS (same flag as isAvailable)
-    const isAvailable = req.body.sellOffline !== undefined ? req.body.sellOffline : req.body.isAvailable;
+    // online-only stores have no counter selling: the "available" flag stays on so customers can always order
+    const onlineOnlyStore = await require('../services/expressStoreMode').isAlwaysInStock(storeId);
+    const isAvailable = onlineOnlyStore ? true : (req.body.sellOffline !== undefined ? req.body.sellOffline : req.body.isAvailable);
     if (!koyambeduProductId && !expressProductId) return fail(res, 400, 'Choose a product');
 
     let product;
@@ -944,6 +948,15 @@ const setItemStock = async (req, res) => {
     const reason = String(req.body.reason || '').trim().slice(0, 200);
     const sp = await ExpressStoreProduct.findOne({ store: storeId, product: req.params.productId }).populate('product', 'koyambeduProduct name');
     if (!sp) return fail(res, 404, 'This product is not in your store');
+    // Online-only / always-in-stock store: stock is unlimited — the owner only stocks an item OUT or back IN
+    if (await require('../services/expressStoreMode').isAlwaysInStock(storeId)) {
+      if (action !== 'out' && action !== 'in') return fail(res, 400, 'This store is always in stock — use Stock out / Back in stock');
+      sp.manualOut = action === 'out'; await sp.save();
+      await ExpressStockLog.create({ store: storeId, product: sp.product._id, type: action === 'out' ? 'loss' : 'addition', qty: 0, previousQty: sp.stockQty || 0, newQty: sp.stockQty || 0,
+        reason: action === 'out' ? 'Stocked out by owner' : 'Back in stock', actorType: 'store_manager', actorName: req.manager.name, acknowledged: true }).catch(() => {});
+      await audit(req, `owner.stock.${action}`, { productId: sp.product._id });
+      return res.json({ success: true, manualOut: sp.manualOut });
+    }
     const prev = sp.stockQty || 0;
     const a88 = require('../services/a88Service');
     const linked = await a88.linkedPartyForStore(storeId);

@@ -75,6 +75,7 @@ const protectExpressPOS = async (req, res, next) => {
     if (!posUser) return res.status(401).json({ success: false, message: 'Account not found' });
     if (!posUser.isActive) return res.status(401).json({ success: false, message: 'Account suspended. Contact Admin.' });
 
+    if (await require('../services/expressStoreMode').isAlwaysInStock(posUser.store)) return res.status(403).json({ success: false, message: 'This store is online-only — counter billing is switched off.' });
     req.posUser = posUser;
     // Session boundary — bills created before this login are invisible to
     // the POS user (spec section 6: "only see bills created during their

@@ -8,6 +8,8 @@ const mongoose = require('mongoose');
 const expressStoreProductSchema = new mongoose.Schema({
   store: { type: mongoose.Schema.Types.ObjectId, ref: 'ExpressStore', required: true },
   product: { type: mongoose.Schema.Types.ObjectId, ref: 'ExpressProduct', required: true },
+  // Only used by always-in-stock stores: the owner/admin has stocked this item out (stays out until turned back on)
+  manualOut: { type: Boolean, default: false },
   // Store Manager's ON/OFF toggle for this product at their store (section 11)
   isAvailable: { type: Boolean, default: true },
   // Super-admin approval before an item goes LIVE ONLINE. Rows created before

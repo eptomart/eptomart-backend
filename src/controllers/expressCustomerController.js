@@ -435,13 +435,15 @@ const _getOnlineCatalogueUncached = async (req, res) => {
 
     const productIds = listings.map(l => l.product?._id).filter(Boolean);
     const storeProducts = await ExpressStoreProduct.find({ store: storeId, product: { $in: productIds } })
-      .select('product stockQty approval minQtyOverride maxQtyOverride').lean();
+      .select('product stockQty manualOut approval minQtyOverride maxQtyOverride').lean();
+    await require('../services/expressStoreMode').applyStock(storeId, storeProducts);
     const limitsByProduct = Object.fromEntries(storeProducts.map(sp => [String(sp.product), sp]));
     // Hide anything still awaiting (or denied) super-admin approval.
     const notLive = new Set(storeProducts.filter(sp => NOT_LIVE.includes(sp.approval?.status)).map(sp => String(sp.product)));
     if (notLive.size) listings = listings.filter(l => !notLive.has(String(l.product?._id)));
     const a88Boost = await require('../services/a88Service').stockBoost(storeId, productIds);
-    const stockByProduct = Object.fromEntries(storeProducts.map(sp => [String(sp.product), sp.stockQty + (a88Boost.get(String(sp.product)) || 0)]));
+    const unlimitedMode = await require('../services/expressStoreMode').isAlwaysInStock(storeId);
+    const stockByProduct = Object.fromEntries(storeProducts.map(sp => [String(sp.product), unlimitedMode ? sp.stockQty : sp.stockQty + (a88Boost.get(String(sp.product)) || 0)]));
 
     // Every listing needs a resolved ExpressProduct (`l.product`) to be
     // sellable — Koyambedu-linked listings additionally need the populated
@@ -578,7 +580,8 @@ const getOnlineCatalogueItem = async (req, res) => {
       .lean();
     if (!listing || !listing.product) return fail(res, 404, 'Product not available at this store');
 
-    const stockDoc = await ExpressStoreProduct.findOne({ store: storeId, product: productId }).select('stockQty approval minQtyOverride maxQtyOverride').lean();
+    const stockDoc = await ExpressStoreProduct.findOne({ store: storeId, product: productId }).select('stockQty manualOut approval minQtyOverride maxQtyOverride').lean();
+    const unlimitedDetail = await require('../services/expressStoreMode').applyStock(storeId, [stockDoc]);
     if (NOT_LIVE.includes(stockDoc?.approval?.status)) return fail(res, 404, 'Product not available at this store');
 
     const isNative = !listing.koyambeduProduct;
@@ -603,7 +606,7 @@ const getOnlineCatalogueItem = async (req, res) => {
         minOrderQty: stockDoc?.minQtyOverride ?? (listing.product.minOrderQty || 0.25),
         maxOrderQty: stockDoc?.maxQtyOverride ?? (listing.product.maxOrderQty || null),
       },
-      stockQty: (stockDoc?.stockQty || 0) + ((await require('../services/a88Service').stockBoost(storeId, [productId])).get(String(productId)) || 0),
+      stockQty: unlimitedDetail ? (stockDoc?.stockQty || 0) : (stockDoc?.stockQty || 0) + ((await require('../services/a88Service').stockBoost(storeId, [productId])).get(String(productId)) || 0),
       pricePerUnit: listing.price,
       mrp: (listing.mrp && listing.mrp > listing.price) ? listing.mrp : null,
       discountPercent: (listing.mrp && listing.mrp > listing.price) ? Math.round(((listing.mrp - listing.price) / listing.mrp) * 100) : 0,
@@ -631,6 +634,7 @@ const getCatalogue = async (req, res) => {
         },
       })
       .lean();
+    await require('../services/expressStoreMode').applyStock(storeId, storeProductsAll);
     const a88Boost = await require('../services/a88Service').stockBoost(storeId, storeProductsAll.map(sp => sp.product?._id).filter(Boolean));
     const storeProducts = storeProductsAll.filter(sp => (sp.stockQty + (a88Boost.get(String(sp.product?._id)) || 0)) > 0).map(sp => ({ ...sp, stockQty: sp.stockQty + (a88Boost.get(String(sp.product?._id)) || 0) }));
 
@@ -774,7 +778,7 @@ const addToCart = async (req, res) => {
     // silently accumulates to 15, only surfacing as a confusing "only 10
     // left" error much later at checkout instead of being stopped here.
     const requestedTotal = (existing?.quantity || 0) + Number(quantity);
-    storeProduct.stockQty += (await require('../services/a88Service').stockBoost(storeId, [productId])).get(String(productId)) || 0;
+    if (!(await require('../services/expressStoreMode').applyStock(storeId, [storeProduct]))) storeProduct.stockQty += (await require('../services/a88Service').stockBoost(storeId, [productId])).get(String(productId)) || 0;
     if (storeProduct.stockQty < requestedTotal) {
       return fail(res, 400, existing
         ? `Only ${storeProduct.stockQty} of "${productName}" available — you already have ${existing.quantity} in your cart.`
@@ -831,12 +835,12 @@ const updateCartItem = async (req, res) => {
       // a confusing "only N left" error at checkout. Validate here instead,
       // at the moment the quantity actually changes.
       const storeProduct = await ExpressStoreProduct.findOne({ store: cart.store, product: productId })
-        .select('stockQty product minQtyOverride maxQtyOverride').populate({ path: 'product', select: 'minOrderQty maxOrderQty unit' }).lean();
+        .select('stockQty manualOut product minQtyOverride maxQtyOverride').populate({ path: 'product', select: 'minOrderQty maxOrderQty unit' }).lean();
       const minQ = storeProduct?.minQtyOverride ?? storeProduct?.product?.minOrderQty;
       if (minQ != null && Number(quantity) < minQ) {
         return fail(res, 400, `Minimum order for "${item.name}" is ${minQ}${storeProduct.product.unit === 'kg' ? ' kg' : ''}.`);
       }
-      if (storeProduct) storeProduct.stockQty += (await require('../services/a88Service').stockBoost(cart.store, [productId])).get(String(productId)) || 0;
+      if (storeProduct && !(await require('../services/expressStoreMode').applyStock(cart.store, [storeProduct]))) storeProduct.stockQty += (await require('../services/a88Service').stockBoost(cart.store, [productId])).get(String(productId)) || 0;
       if (storeProduct && Number(quantity) > storeProduct.stockQty) {
         return fail(res, 400, `Only ${storeProduct.stockQty} of "${item.name}" left in stock.`);
       }
@@ -932,7 +936,7 @@ async function priceCart(userId, deliveryAddress, couponCode) {
     .populate('product')
     .lean();
   const a88CoBoost = await require('../services/a88Service').stockBoost(cart.store, storeProducts.map(sp => sp.product?._id).filter(Boolean));
-  for (const sp of storeProducts) sp.stockQty += a88CoBoost.get(String(sp.product?._id)) || 0;
+  if (!(await require('../services/expressStoreMode').applyStock(cart.store, storeProducts))) for (const sp of storeProducts) sp.stockQty += a88CoBoost.get(String(sp.product?._id)) || 0;
   const byProductId = new Map(storeProducts.map(sp => [String(sp.product?._id), sp]));
 
   const items = [];
@@ -1195,7 +1199,8 @@ async function confirmExpressPayment(order, { razorpayPaymentId, razorpaySignatu
   // negative (which $inc alone would allow, bypassing the schema's
   // min: 0 validator).
   let stockShortfall = false;
-  for (const item of order.items) {
+  const alwaysInStock = await require('../services/expressStoreMode').isAlwaysInStock(order.store);   // online-only stores never deduct stock
+  for (const item of (alwaysInStock ? [] : order.items)) {
     await require('../services/a88Service').pullForSale(order.store, item.product, item.quantity); // A88 covers a short shelf
     const updated = await ExpressStoreProduct.findOneAndUpdate(
       { store: order.store, product: item.product, stockQty: { $gte: item.quantity } },
@@ -1341,7 +1346,7 @@ const cancelMyOrder = async (req, res) => {
     if (wasPaid) notifyExpressStoreTeam(order, 'cancelled').catch(() => {});
 
     // Restock if payment had already gone through and stock was deducted
-    if (wasPaid) {
+    if (wasPaid && !(await require('../services/expressStoreMode').isAlwaysInStock(order.store))) {
       for (const item of order.items) {
         await ExpressStoreProduct.findOneAndUpdate(
           { store: order.store, product: item.product },

@@ -68,7 +68,9 @@ async function declineItems(order, { itemIds, code, reason, actorName, razorpay 
   order.pricing.itemsProcurementCost = r2((order.pricing.itemsProcurementCost || 0) * (newActiveSub / prevActiveSub));
 
   // 3) stock: unavailable → zero the shelf; other reasons → put it back
+  const onlineOnly = await require('./expressStoreMode').isAlwaysInStock(order.store);   // never deducted → nothing to put back; 'out of stock' = stocked out by the store
   for (const it of calc.chosen) {
+    if (onlineOnly) { if (dcode === 'out_of_stock') await ExpressStoreProduct.findOneAndUpdate({ store: order.store, product: it.product }, { $set: { manualOut: true } }); continue; }
     if (dcode === 'out_of_stock') await ExpressStoreProduct.findOneAndUpdate({ store: order.store, product: it.product }, { $set: { stockQty: 0 } });
     else await ExpressStoreProduct.findOneAndUpdate({ store: order.store, product: it.product }, { $inc: { stockQty: it.quantity } });
   }

@@ -524,6 +524,21 @@ const renameCategory = async (req, res) => {
   }
 };
 
+// POST /owner/categories/photo { name, image } — set this store's photo for ANY category shown in its shop,
+// including ones that come from Koyambedu items (creates the store's own category row if needed).
+const setCategoryPhoto = async (req, res) => {
+  try {
+    const storeId = String(req.manager.store);
+    const name = String(req.body?.name || '').trim().slice(0, 60);
+    if (!name) return fail(res, 400, 'Category name missing');
+    const image = req.body?.image ? String(req.body.image).slice(0, 500) : null;
+    let cat = await ExpressCategory.findOne({ name: nameRx(name), store: storeId });
+    if (!cat) cat = new ExpressCategory({ name, store: storeId, createdBy: req.manager.name });
+    cat.image = image; await cat.save();
+    res.json({ success: true, category: { _id: cat._id, name: cat.name, image: cat.image } });
+  } catch (err) { console.error('[expressOwner.setCategoryPhoto]', err); fail(res, 500, 'Failed to save the photo'); }
+};
+
 // DELETE /owner/categories/:id — only when no product uses it
 const deleteCategory = async (req, res) => {
   try {
@@ -1078,7 +1093,7 @@ const setItemStock = async (req, res) => {
 };
 
 module.exports = {
-  translateName, setItemStock, setItemPlu, setItemLimits, generateDescription, getShopLayout, setShopLayout, listCategories, createCategory, renameCategory, deleteCategory,
+  translateName, setCategoryPhoto, setItemStock, setItemPlu, setItemLimits, generateDescription, getShopLayout, setShopLayout, listCategories, createCategory, renameCategory, deleteCategory,
   getGst, saveGst,
   getStoreSettings, updateMyDeliverySlots, updateMyDeliveryFee, toggleMyPause, toggleMyOnlineShop,
   adminListApprovals, adminDecideApprovals, adminSetApprovalRequired,

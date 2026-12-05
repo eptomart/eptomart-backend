@@ -141,4 +141,12 @@ router.put   ('/banners/:bannerId',         protectAdmin, uploadExpressBanner.si
 router.patch ('/banners/:bannerId/toggle',  protectAdmin, ctrl.toggleBannerActive);
 router.delete('/banners/:bannerId',         protectAdmin, ctrl.deleteBanner);
 
+// Bulk upload — only the authorised super admin (BULK_UPLOAD_PHONES, default 6383353101)
+const bulk = require('../controllers/expressBulkUploadController');
+const { protectSuperAdmin } = require('../middleware/adminAuth');
+router.get ('/bulk-upload/access',            protectSuperAdmin, bulk.access);
+router.post('/bulk-upload/parse',             protectSuperAdmin, bulk.bulkUploaderOnly, bulk.uploadMiddleware, bulk.parse);
+router.post('/bulk-upload/apply',             protectSuperAdmin, bulk.bulkUploaderOnly, bulk.apply);
+router.get ('/bulk-upload/koyambedu-search',  protectSuperAdmin, bulk.bulkUploaderOnly, bulk.searchKoyambedu);
+
 module.exports = router;

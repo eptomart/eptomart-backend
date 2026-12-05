@@ -1,0 +1,42 @@
+// Express bulk upload: file reading (txt/csv/xlsx), matching, access
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const svc = require('../../src/services/expressBulkUploadService');
+const bulk = require('../../src/controllers/expressBulkUploadController');
+const { fakeRes } = require('./helpers');
+
+const kb = [{ _id: 'k1', name: 'Tomato', unit: 'kg', currentPrice: 30 }, { _id: 'k2', name: 'Onion', unit: 'kg', currentPrice: 25 }];
+
+test('BU-01 CSV with headers: columns, units and numbers', async () => {
+  const csv = 'Product,Category,Unit,Cost,Selling Price,MRP,Stock,Min,Max\nTomato,Vegetables,kg,28,35,40,50,1,10\nSoap Bar,Personal Care,piece,₹20,25,,12,,\n';
+  const rows = await svc.readTable(Buffer.from(csv), 'text/csv', 'a.csv');
+  assert.equal(rows.length, 2); assert.deepEqual([rows[0].name, rows[0].category, rows[0].unit, rows[0].cost, rows[0].price, rows[0].stock], ['Tomato', 'Vegetables', 'kg', 28, 35, 50]);
+  assert.equal(rows[1].cost, 20); assert.equal(rows[1].unit, 'piece');
+});
+test('BU-02 plain text lines and delimited text', async () => {
+  let rows = await svc.readTable(Buffer.from('Tomato 5kg\nOnion - 10\nBanana 2 dozen'), 'text/plain', 'l.txt');
+  assert.deepEqual(rows.map(r => [r.name, r.stock, r.unit]), [['Tomato', 5, 'kg'], ['Onion', 10, ''], ['Banana', 2, 'dozen']]);
+  rows = await svc.readTable(Buffer.from('name\tprice\tstock\nMango\t120\t8'), 'text/plain', 'l.txt');
+  assert.deepEqual([rows[0].name, rows[0].price, rows[0].stock], ['Mango', 120, 8]);
+});
+test('BU-03 Excel file is read', async () => {
+  const ExcelJS = require('exceljs'); const wb = new ExcelJS.Workbook(); const ws = wb.addWorksheet('s');
+  ws.addRow(['Item', 'Unit', 'Cost', 'Price', 'Qty']); ws.addRow(['Onion', 'kg', 20, 30, 100]);
+  const buf = Buffer.from(await wb.xlsx.writeBuffer());
+  const rows = await svc.readTable(buf, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'p.xlsx');
+  assert.deepEqual([rows[0].name, rows[0].cost, rows[0].price, rows[0].stock], ['Onion', 20, 30, 100]);
+  await assert.rejects(svc.readTable(Buffer.from('x'), 'application/vnd.ms-excel', 'old.xls'), /xlsx or \.csv/);
+});
+test('BU-04 classify: Koyambedu match, existing in store, otherwise create', () => {
+  const items = [{ name: 'Tomato' }, { name: 'Soap Bar' }, { name: 'Rice 5kg bag' }].map(n => ({ unit: '', cost: null, price: 10, stock: null, ...n }));
+  const out = svc.classify(items, kb, [{ _id: 'e9', name: 'Soap Bar', unit: 'piece' }]);
+  assert.equal(out[0].action, 'koyambedu'); assert.equal(out[0].match.productId, 'k1');
+  assert.equal(out[1].action, 'update'); assert.equal(out[1].existingId, 'e9');
+  assert.equal(out[2].action, 'create');
+});
+test('BU-05 only the authorised super admin phone gets in', () => {
+  const run = (user) => { const r = fakeRes(); let ok = false; bulk.bulkUploaderOnly({ user }, r, () => { ok = true; }); return { ok, code: r.statusCode }; };
+  assert.equal(run({ role: 'superAdmin', phone: '+91 63833 53101' }).ok, true);
+  assert.equal(run({ role: 'superAdmin', phone: '9999999999' }).code, 403);
+  assert.equal(run({ role: 'admin', phone: '6383353101' }).code, 403);
+});

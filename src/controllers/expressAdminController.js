@@ -2458,6 +2458,7 @@ const assignStoreOwner = async (req, res) => {
 };
 
 module.exports = {
+  _bulk: { upsertOnlineListing, ensureAdminCategory },
   listAdminCategories, createAdminCategory,
   listStores, createStore, updateStore, toggleStoreActive, toggleOnlineShop, togglePauseStore, archiveStore,
   updateDeliverySlots, updateDeliveryFeeConfig,

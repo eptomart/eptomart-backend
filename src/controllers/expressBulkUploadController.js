@@ -41,13 +41,27 @@ exports.parse = async (req, res) => {
 
 // POST /express/admin/bulk-upload/apply { storeId, goLive, stockMode, rows:[{action, name, category, unit, cost, price, mrp, stock, minQty, maxQty, description, koyambeduProductId?, existingId?}] }
 exports.apply = async (req, res) => {
-  const { upsertOnlineListing, ensureAdminCategory } = require('./expressAdminController')._bulk;
+  const { upsertOnlineListing, ensureAdminCategory, descriptionSystem } = require('./expressAdminController')._bulk;
   try {
-    const { storeId, rows, goLive = true, stockMode = 'add' } = req.body || {};
+    const { storeId, rows, goLive = true, stockMode = 'add', aiDescriptions = false } = req.body || {};
     const store = storeId && await ExpressStore.findById(storeId).select('name').lean();
     if (!store) return res.status(400).json({ success: false, message: 'Choose the Express store' });
     if (!Array.isArray(rows) || !rows.length) return res.status(400).json({ success: false, message: 'Nothing to upload' });
-    const results = []; const tally = { koyambedu: 0, update: 0, create: 0, skipped: 0, failed: 0 };
+    const results = []; const tally = { koyambedu: 0, update: 0, create: 0, skipped: 0, failed: 0, described: 0 };
+    // Optional: write a description with AI for NEW products that came without one (best effort, never blocks the upload)
+    let aiLeft = 150;
+    const aiDescribe = async (r, unit) => {
+      if (!aiDescriptions || aiLeft <= 0) return '';
+      aiLeft--;
+      try {
+        const { callClaude } = require('../utils/claudeApi');
+        const out = await callClaude({ system: descriptionSystem, max_tokens: 150, temperature: 0.75,
+          messages: [{ role: 'user', content: [`Product name: ${r.name}`, r.category ? `Category: ${r.category}` : null, `Sold by: ${unit}`].filter(Boolean).join('\n') }] });
+        const t = String(out.text || '').trim(); if (t) tally.described++; return t;
+      } catch (_) { return ''; }
+    };
+    // Only touch a product's min/max selling quantity when the file provides one
+    const limits = (r) => { const o = {}; if (Number(r.minQty) > 0) o.minOrderQty = Number(r.minQty); if (Number(r.maxQty) > 0) o.maxOrderQty = Number(r.maxQty); return o; };
     for (const r of rows.slice(0, 1000)) {
       const label = String(r.name || '').trim();
       try {
@@ -61,18 +75,21 @@ exports.apply = async (req, res) => {
           const listing = await upsertOnlineListing(storeId, { koyambeduProductId: r.koyambeduProductId }, { isEnabled: !!goLive, price: price ?? undefined, mrp, procurementBaseCost: cost ?? undefined }, req.user._id);
           productId = listing.product;
           if (!productId) { const p = await ExpressProduct.findOne({ koyambeduProduct: r.koyambeduProductId }).select('_id').lean(); productId = p?._id; }
+          if (productId && Object.keys(limits(r)).length) await ExpressProduct.updateOne({ _id: productId }, { $set: limits(r) });
           tally.koyambedu++;
         } else if (r.action === 'update') {
           if (!r.existingId) throw new Error('Existing product missing');
           const p = await ExpressProduct.findOne({ _id: r.existingId, koyambeduProduct: { $exists: false } }).lean();
           if (!p) throw new Error('Product not found');
           await upsertOnlineListing(storeId, { expressProductId: p._id }, { isEnabled: !!goLive, price: price ?? undefined, mrp, procurementBaseCost: cost ?? undefined }, req.user._id);
+          if (Object.keys(limits(r)).length) await ExpressProduct.updateOne({ _id: p._id }, { $set: limits(r) });
           productId = p._id; tally.update++;
         } else { // create — a new product that belongs to THIS store only
           const useCost = cost ?? price; if (useCost == null) throw new Error('Cost or price is required for a new product');
           if (cost == null) note = 'cost assumed = selling price';
           const unit = svc.toUnit(r.unit) || 'kg';
-          const doc = { name: label, description: r.description || '', unit, isWeightBased: ['kg', 'gram'].includes(unit), procurementBaseCost: useCost, ownerStore: storeId,
+          const desc = (r.description && String(r.description).trim()) || await aiDescribe(r, unit);
+          const doc = { name: label, description: desc || '', unit, isWeightBased: ['kg', 'gram'].includes(unit), procurementBaseCost: useCost, ownerStore: storeId,
             category: (await ensureAdminCategory(storeId, r.category)) || null };
           if (r.minQty > 0) doc.minOrderQty = Number(r.minQty); if (r.maxQty > 0) doc.maxOrderQty = Number(r.maxQty);
           const p = await ExpressProduct.create(doc);

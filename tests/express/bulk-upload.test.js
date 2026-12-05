@@ -40,3 +40,12 @@ test('BU-05 only the authorised super admin phone gets in', () => {
   assert.equal(run({ role: 'superAdmin', phone: '9999999999' }).code, 403);
   assert.equal(run({ role: 'admin', phone: '6383353101' }).code, 403);
 });
+
+test('BU-06 file columns: actual (slashed) price, discounted price, min/max selling quantity, AI description', async () => {
+  const csv = 'Product Name,Category,Minimum Selling Quantity,Maximum Selling Quantity,AI Description,Actual Price,Discounted Price\nGuava,Fruits,1,5,Sweet pink guava,80,65\nPear,Fruits,2,1,,50,60\n';
+  const rows = await svc.readTable(Buffer.from(csv), 'text/csv', 'g.csv');
+  assert.deepEqual([rows[0].name, rows[0].category, rows[0].minQty, rows[0].maxQty, rows[0].description, rows[0].mrp, rows[0].price], ['Guava', 'Fruits', 1, 5, 'Sweet pink guava', 80, 65]);
+  const out = svc.classify(rows, [], []);
+  assert.equal(out[0].warn.filter(w => /Actual price|Max quantity/.test(w)).length, 0);
+  assert.ok(out[1].warn.some(w => /Actual price/.test(w))); assert.ok(out[1].warn.some(w => /Max quantity/.test(w)));
+});

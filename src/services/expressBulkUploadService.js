@@ -12,12 +12,12 @@ const HEAD = {
   category: /^(category|categories|group|type|section)$/,
   unit: /^(unit|uom|units|per)$/,
   cost: /^(cost|cost price|purchase|purchase price|procurement|buying|buying price|base cost|cp)$/,
-  price: /^(price|selling|selling price|sale|sale price|rate|sp|online price|our price)$/,
-  mrp: /^(mrp|list price|original price)$/,
+  price: /^(price|selling|selling price|sale|sale price|rate|sp|online price|our price|discounted price|discount price|offer price|special price|final price|discounted)$/,
+  mrp: /^(mrp|list price|original price|actual price|actual|slashed price|strike price|strike-through price|regular price|marked price)$/,
   stock: /^(stock|qty|quantity|opening stock|available|stock qty|inventory)$/,
-  minQty: /^(min|min qty|minimum|min order|minimum order)$/,
-  maxQty: /^(max|max qty|maximum|max order|maximum order)$/,
-  description: /^(description|desc|details|about)$/,
+  minQty: /^(min|min qty|minimum|min order|minimum order|min selling qty|min selling quantity|minimum selling qty|minimum selling quantity|min quantity|minimum quantity)$/,
+  maxQty: /^(max|max qty|maximum|max order|maximum order|max selling qty|max selling quantity|maximum selling qty|maximum selling quantity|max quantity|maximum quantity)$/,
+  description: /^(description|desc|details|about|ai description|product description)$/,
 };
 const num = (v) => { if (v == null || v === '') return null; const n = parseFloat(String(v).replace(/[₹,\s]/g, '')); return Number.isFinite(n) ? n : null; };
 
@@ -83,6 +83,8 @@ function classify(items, kbProducts, existing) {
     const warn = [];
     if (action === 'create' && it.cost == null && it.price == null) warn.push('Needs a cost or price');
     if (it.unit === '' && action !== 'update') warn.push('Unit missing — will use kg');
+    if (it.mrp != null && it.price != null && it.mrp <= it.price) warn.push('Actual price should be higher than the discounted price to show a strike-through');
+    if (it.minQty != null && it.maxQty != null && it.maxQty < it.minQty) warn.push('Max quantity is below the min quantity');
     return { id: i + 1, ...it, action, note, warn, existingId: ex ? String(ex._id) : null, match: m.match, candidates: m.candidates, matchStatus: m.status };
   });
 }

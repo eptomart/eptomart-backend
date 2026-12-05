@@ -2200,7 +2200,20 @@ const priceAddressChange = async (order, body) => {
   }
   // Keep the customer's fee waiver (stored on the order) on the new delivery charge.
   // Platform fee is excluded: it is either carried over already-waived or re-derived above.
-  if (p0.feeDiscount?.deliveryPercent) charges = applyFeeDiscount(charges, p0.feeDiscount, { platform: !!charges.isSmallOrder !== !!p0.isSmallOrder });
+  // A customer-picked offer ("Free delivery within X km") only survives a move to the new address if that address
+  // is still inside the offer's radius; otherwise only the admin's global / per-customer waiver carries over.
+  let keepWaiver = p0.feeDiscount;
+  if (p0.feeDiscount && Array.isArray(p0.offersApplied) && p0.offersApplied.length) {
+    try {
+      const base = await feeWaiverFor(order.buyer);
+      const cfgO = await KoyambeduSettings.getOffers();
+      const sub = Number(p0.subtotal) || 0;
+      let pcts = { ...base };
+      for (const k of p0.offersApplied) { try { pcts = resolveOffers(pcts, cfgO, sub, [k], distanceKm, nearHub2).pcts; } catch (_) { /* no longer in range → offer dropped */ } }
+      keepWaiver = pcts;
+    } catch (_) { /* keep stored waiver if settings can't load */ }
+  }
+  if (keepWaiver?.deliveryPercent) charges = applyFeeDiscount(charges, keepWaiver, { platform: !!charges.isSmallOrder !== !!p0.isSmallOrder });
   const oldTotal = r2c((p0.deliveryCharge || 0) + (p0.platformFee || 0) + (p0.packingLogisticsFee || 0));
   const newTotal = r2c(charges.deliveryCharge + charges.platformFee + charges.packingCharge);
   const delta    = r2c(newTotal - oldTotal);

@@ -286,6 +286,23 @@ const removeItem = async (req, res) => {
   }
 };
 
+// Tamil + Tanglish names for an English product name (AI, best-effort; returns what it could fill).
+async function aiNames(name, category) {
+  const row = { name: String(name).trim(), category: category || '' };
+  try { await require('../services/expressBulkUploadService').fillNamesWithAI([row], require('../utils/claudeApi').callClaude, 1); } catch (_) { /* best-effort */ }
+  return { nameTamil: row.nameTamil || '', nameTanglish: row.nameTanglish || '' };
+}
+const clean = (v) => String(v || '').trim().slice(0, 80);
+
+// POST /owner/products/translate-name { name, category? } → { nameTamil, nameTanglish }
+const translateName = async (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name) return fail(res, 400, 'Enter the product name first');
+  const r = await aiNames(name.slice(0, 120), String(req.body?.category || '').slice(0, 60));
+  if (!r.nameTamil && !r.nameTanglish) return fail(res, 502, 'Could not get the Tamil name right now — type it yourself or try again.');
+  res.json({ success: true, ...r });
+};
+
 // POST /owner/products — create the owner's OWN product (private to this store).
 const createOwnProduct = async (req, res) => {
   try {
@@ -322,7 +339,7 @@ const createOwnProduct = async (req, res) => {
     }
 
     const doc = {
-      name: String(name).trim(), description: description || '', unit: u,
+      name: String(name).trim(), nameTamil: clean(req.body.nameTamil), nameTanglish: clean(req.body.nameTanglish), description: description || '', unit: u,
       category: (await ensureCategory(storeId, category)) || null, image: image || null,
       isWeightBased: ['kg', 'gram'].includes(u),
       procurementBaseCost: Number(procurementBaseCost), ownerStore: storeId,
@@ -331,6 +348,7 @@ const createOwnProduct = async (req, res) => {
     if (req.body.hsnCode) doc.hsnCode = String(req.body.hsnCode).trim();
     if (minOrderQty !== undefined && minOrderQty !== '' && Number(minOrderQty) > 0) doc.minOrderQty = Number(minOrderQty);
     if (maxOrderQty !== undefined && maxOrderQty !== '' && Number(maxOrderQty) > 0) doc.maxOrderQty = Number(maxOrderQty);
+    if (!doc.nameTamil || !doc.nameTanglish) { const a = await aiNames(doc.name, category); doc.nameTamil = doc.nameTamil || a.nameTamil; doc.nameTanglish = doc.nameTanglish || a.nameTanglish; }   // auto-fill whatever was left blank
     const product = await ExpressProduct.create(doc);
     await audit(req, 'owner.create-product', { productId: product._id, name: product.name });
     res.status(201).json({ success: true, product });
@@ -349,6 +367,8 @@ const updateOwnProduct = async (req, res) => {
     if (!product) return fail(res, 404, 'Product not found (you can only edit products you created)');
     const b = req.body;
     if (b.name != null && String(b.name).trim()) product.name = String(b.name).trim();
+    if (b.nameTamil !== undefined) product.nameTamil = clean(b.nameTamil);
+    if (b.nameTanglish !== undefined) product.nameTanglish = clean(b.nameTanglish);
     if (b.description != null) product.description = b.description;
     if (b.category != null) product.category = (await ensureCategory(String(req.manager.store), b.category)) || null;
     if (b.image != null) product.image = b.image || null;
@@ -1058,7 +1078,7 @@ const setItemStock = async (req, res) => {
 };
 
 module.exports = {
-  setItemStock, setItemPlu, setItemLimits, generateDescription, getShopLayout, setShopLayout, listCategories, createCategory, renameCategory, deleteCategory,
+  translateName, setItemStock, setItemPlu, setItemLimits, generateDescription, getShopLayout, setShopLayout, listCategories, createCategory, renameCategory, deleteCategory,
   getGst, saveGst,
   getStoreSettings, updateMyDeliverySlots, updateMyDeliveryFee, toggleMyPause, toggleMyOnlineShop,
   adminListApprovals, adminDecideApprovals, adminSetApprovalRequired,

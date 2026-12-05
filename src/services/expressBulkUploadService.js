@@ -9,6 +9,8 @@ const toUnit = (u) => UNIT_MAP[lists.normUnit(u)] || (EXPRESS_UNITS.includes(Str
 
 const HEAD = {
   name: /^(item|items|product|products|name|item name|product name|particular|particulars|vegetable|fruit|பெயர்)$/,
+  nameTamil: /^(tamil|tamil name|name in tamil|தமிழ்|தமிழ் பெயர்)$/,
+  nameTanglish: /^(tanglish|tanglish name|thanglish|thanglish name|tamil in english|name in tanglish)$/,
   category: /^(category|categories|group|type|section)$/,
   unit: /^(unit|uom|units|per)$/,
   cost: /^(cost|cost price|purchase|purchase price|procurement|buying|buying price|base cost|cp)$/,
@@ -40,7 +42,7 @@ function rowsToItems(rows) {
     const unit = toUnit(cell('unit')) || toUnit(stockUnit?.unit) || toUnit(inline.unit);
     out.push({
       name: (hasHeader && idx.stock !== undefined ? rawName : inline.name || rawName).trim(),
-      category: cell('category'), unit,
+      category: cell('category'), nameTamil: cell('nameTamil'), nameTanglish: cell('nameTanglish'), unit,
       cost: num(cell('cost')), price: num(cell('price')), mrp: num(cell('mrp')),
       stock: num(stockCell) ?? stockUnit?.qty ?? inline.qty,
       minQty: num(cell('minQty')), maxQty: num(cell('maxQty')), description: cell('description'),
@@ -89,4 +91,27 @@ function classify(items, kbProducts, existing) {
   });
 }
 
-module.exports = { readTable, rowsToItems, classify, toUnit, EXPRESS_UNITS };
+/** Fill missing Tamil / Tanglish names with AI (batches of 40). rows are mutated; failures are silent. */
+async function fillNamesWithAI(rows, callClaude, max = 400) {
+  const todo = rows.filter(r => r.name && (!r.nameTamil || !r.nameTanglish)).slice(0, max);
+  let filled = 0;
+  for (let i = 0; i < todo.length; i += 40) {
+    const batch = todo.slice(i, i + 40);
+    try {
+      const out = await callClaude({
+        system: 'You name grocery, vegetable, fruit and household products for a Chennai online store. For each product return its Tamil script name and its Tanglish name (the Tamil name written in English letters the way people actually type it, e.g. tomato -> thakkali, onion -> vengayam). Use the common everyday Tamil word; for brand or English-only items give a natural transliteration. Return ONLY a JSON array of {"i": <index>, "tamil": "...", "tanglish": "..."} in the same order. No prose.',
+        max_tokens: 3000, temperature: 0,
+        messages: [{ role: 'user', content: JSON.stringify(batch.map((r, k) => ({ i: k, name: r.name, category: r.category || '' }))) }],
+      });
+      const m = String(out.text || '').match(/\[[\s\S]*\]/); if (!m) continue;
+      for (const x of JSON.parse(m[0])) {
+        const r = batch[x.i]; if (!r) continue;
+        if (!r.nameTamil && x.tamil) { r.nameTamil = String(x.tamil).trim().slice(0, 80); filled++; }
+        if (!r.nameTanglish && x.tanglish) r.nameTanglish = String(x.tanglish).trim().slice(0, 80);
+      }
+    } catch (_) { /* AI is best-effort */ }
+  }
+  return filled;
+}
+
+module.exports = { fillNamesWithAI, readTable, rowsToItems, classify, toUnit, EXPRESS_UNITS };

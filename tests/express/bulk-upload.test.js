@@ -69,3 +69,14 @@ test('BU-07 apply creates a missing category for the store and reuses an existin
   admin._bulk.upsertOnlineListing = origB;
   assert.equal(res.body.tally.create, 2); assert.deepEqual(res.body.categoriesCreated, ['Personal Care']); assert.deepEqual(made, ['Personal Care']);
 });
+
+test('BU-08 Tamil / Tanglish columns are read; AI fills only the blanks', async () => {
+  const csv = 'Product Name,Tamil Name,Tanglish Name,Unit\nTomato,தக்காளி,thakkali,kg\nOnion,,,kg\n';
+  const rows = await svc.readTable(Buffer.from(csv), 'text/csv', 'n.csv');
+  assert.equal(rows[0].nameTamil, 'தக்காளி'); assert.equal(rows[0].nameTanglish, 'thakkali'); assert.equal(rows[1].nameTamil, '');
+  let calls = 0;
+  const fake = async () => { calls++; return { text: '[{"i":0,"tamil":"வெங்காயம்","tanglish":"vengayam"}]' }; };
+  const n = await svc.fillNamesWithAI(rows, fake);
+  assert.equal(calls, 1); assert.equal(n, 1); assert.equal(rows[1].nameTamil, 'வெங்காயம்'); assert.equal(rows[1].nameTanglish, 'vengayam'); assert.equal(rows[0].nameTamil, 'தக்காளி');
+  assert.equal(await svc.fillNamesWithAI([{ name: 'X', nameTamil: 'a', nameTanglish: 'b' }], async () => { throw new Error('no'); }), 0);
+});

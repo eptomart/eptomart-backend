@@ -33,10 +33,13 @@ exports.parse = async (req, res) => {
       ExpressProduct.find({ koyambeduProduct: { $exists: false }, $or: [{ ownerStore: storeId }, { ownerStore: null }] }).select('name unit ownerStore').lean(),
     ]);
     const rows = svc.classify(items, kbRows, existing);
+    // Tamil + Tanglish names: AI fills the blanks (Koyambedu-matched rows keep their own Koyambedu names)
+    let aiNames = 0;
+    if (String(req.body.aiNames) !== 'false') aiNames = await svc.fillNamesWithAI(rows.filter(r => r.action !== 'koyambedu'), require('../utils/claudeApi').callClaude);
     const have = new Set((await ExpressCategory.find({ store: storeId, isActive: true }).select('name').lean()).map(c => c.name.toLowerCase()));
     const newCategories = [...new Set(rows.filter(r => r.action !== 'koyambedu' && r.category).map(r => r.category.trim()))].filter(c => !have.has(c.toLowerCase()));
     const c = (a) => rows.filter(r => r.action === a).length;
-    res.json({ success: true, store: store.name, rows, newCategories, stats: { total: rows.length, koyambedu: c('koyambedu'), update: c('update'), create: c('create') } });
+    res.json({ success: true, store: store.name, rows, newCategories, aiNames, stats: { total: rows.length, koyambedu: c('koyambedu'), update: c('update'), create: c('create') } });
   } catch (e) {
     console.error('[bulkUpload.parse]', e.message);
     res.status(e.statusCode || 500).json({ success: false, message: e.statusCode ? e.message : `Could not read the file: ${e.message}` });
@@ -97,13 +100,14 @@ exports.apply = async (req, res) => {
           await upsertOnlineListing(storeId, { expressProductId: p._id }, { isEnabled: !!goLive, price: price ?? undefined, mrp, procurementBaseCost: cost ?? undefined }, req.user._id);
           if (Object.keys(limits(r)).length) await ExpressProduct.updateOne({ _id: p._id }, { $set: limits(r) });
           if (String(r.category || '').trim() && p.ownerStore && String(p.ownerStore) === String(storeId)) await ExpressProduct.updateOne({ _id: p._id }, { $set: { category: await ensureCat(r.category) } });
+          { const nm = {}; if (String(r.nameTamil || '').trim()) nm.nameTamil = String(r.nameTamil).trim(); if (String(r.nameTanglish || '').trim()) nm.nameTanglish = String(r.nameTanglish).trim(); if (Object.keys(nm).length) await ExpressProduct.updateOne({ _id: p._id }, { $set: nm }); }
           productId = p._id; tally.update++;
         } else { // create — a new product that belongs to THIS store only
           const useCost = cost ?? price; if (useCost == null) throw new Error('Cost or price is required for a new product');
           if (cost == null) note = 'cost assumed = selling price';
           const unit = svc.toUnit(r.unit) || 'kg';
           const desc = (r.description && String(r.description).trim()) || await aiDescribe(r, unit);
-          const doc = { name: label, description: desc || '', unit, isWeightBased: ['kg', 'gram'].includes(unit), procurementBaseCost: useCost, ownerStore: storeId,
+          const doc = { name: label, nameTamil: String(r.nameTamil || '').trim(), nameTanglish: String(r.nameTanglish || '').trim(), description: desc || '', unit, isWeightBased: ['kg', 'gram'].includes(unit), procurementBaseCost: useCost, ownerStore: storeId,
             category: (await ensureCat(r.category)) || null };
           if (r.minQty > 0) doc.minOrderQty = Number(r.minQty); if (r.maxQty > 0) doc.maxOrderQty = Number(r.maxQty);
           const p = await ExpressProduct.create(doc);

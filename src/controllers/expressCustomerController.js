@@ -429,8 +429,8 @@ const _getOnlineCatalogueUncached = async (req, res) => {
     if (!store) return fail(res, 404, 'Store not found or inactive');
 
     let listings = await ExpressOnlineListing.find({ store: storeId, isEnabled: true, price: { $ne: null } })
-      .populate({ path: 'koyambeduProduct', select: 'name description images category', populate: { path: 'category', select: 'name' } })
-      .populate({ path: 'product', select: 'unit name description image category isCombo isWeightBased minOrderQty maxOrderQty' })
+      .populate({ path: 'koyambeduProduct', select: 'name nameTamil description images category', populate: { path: 'category', select: 'name' } })
+      .populate({ path: 'product', select: 'unit name nameTamil nameTanglish description image category isCombo isWeightBased minOrderQty maxOrderQty' })
       .lean();
 
     const productIds = listings.map(l => l.product?._id).filter(Boolean);
@@ -463,6 +463,8 @@ const _getOnlineCatalogueUncached = async (req, res) => {
           product: {
             _id: l.product._id,
             name: display?.name,
+            nameTamil: display?.nameTamil || undefined,
+            nameTanglish: display?.nameTanglish || undefined,
             description: display?.description,
             category: categoryName,
             unit: l.product.unit,

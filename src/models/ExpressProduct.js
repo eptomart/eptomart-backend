@@ -39,6 +39,8 @@ const expressProductSchema = new mongoose.Schema({
   // Free-text, Express-only grouping — intentionally not a ref to
   // KoyambeduCategory, which would reintroduce a Koyambedu dependency.
   category:    { type: String, trim: true, default: null },
+  nameTamil:    { type: String, trim: true, default: '' },   // optional — Tamil script name (shown in search)
+  nameTanglish: { type: String, trim: true, default: '' },   // optional — Tamil written in English letters, e.g. "thakkali"
 
   // A combo bundles several OTHER ExpressProducts (native or Koyambedu-
   // linked, either is fine) under one purchasable item. comboContents is

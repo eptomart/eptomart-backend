@@ -743,6 +743,11 @@ const updateProduct = async (req, res) => {
       update[f] = (f === 'maxOrderQty' && req.body[f] === '') ? null : req.body[f];
     });
 
+    if (update.unit !== undefined) {
+      const eu = require('../utils/expressUnits');
+      if (!eu.UNITS.includes(update.unit)) return fail(res, 400, `Unit must be one of: ${eu.UNITS.join(', ')}`);
+      if (req.body.isWeightBased === undefined) update.isWeightBased = eu.isWeight(update.unit);
+    }
     const product = await ExpressProduct.findByIdAndUpdate(productId, update, { new: true, runValidators: true })
       .populate('koyambeduProduct', KOYAMBEDU_PRODUCT_FIELDS);
     if (!product) return fail(res, 404, 'Product not found');
@@ -1789,9 +1794,9 @@ const adminGetCarts = async (req, res) => {
 // keeps working for products that have never been manually linked before.
 const KOYAMBEDU_TO_EXPRESS_UNIT = {
   kg: 'kg', g: 'gram', piece: 'piece', bunch: 'bunch', dozen: 'dozen', litre: 'litre', string: 'string',
-  pack: 'piece', leaf: 'piece', box: 'piece', bag: 'piece', crate: 'piece',
+  pack: 'pack', leaf: 'leaf', box: 'box', bag: 'bag', crate: 'crate',
 };
-const WEIGHT_BASED_EXPRESS_UNITS = new Set(['kg', 'gram', 'litre']);
+const WEIGHT_BASED_EXPRESS_UNITS = new Set(require('../utils/expressUnits').WEIGHT_UNITS);
 
 // Default markup applied to a product's online listing price when the admin
 // enables it without typing a price of their own. Admin can always type a

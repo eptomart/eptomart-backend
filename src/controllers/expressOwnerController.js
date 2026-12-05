@@ -49,7 +49,7 @@ async function audit(req, action, meta = {}) {
   try { await ExpressAuditLog.create({ actorType: 'store_manager', actorName: req.manager.name, action, store: req.manager.store, meta }); } catch (_) { /* never break the request */ }
 }
 
-const UNITS = ['kg', 'gram', 'piece', 'bunch', 'litre', 'dozen', 'string'];
+const { UNITS, isWeight: isWeightUnit } = require('../utils/expressUnits');
 
 // ── Catalogue ────────────────────────────────────────────────────────────
 

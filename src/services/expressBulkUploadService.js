@@ -3,9 +3,9 @@
 const { Readable } = require('stream');
 const lists = require('./koyambeduListImportService');
 
-const EXPRESS_UNITS = ['kg', 'gram', 'piece', 'bunch', 'litre', 'dozen', 'string'];
-const UNIT_MAP = { kg: 'kg', g: 'gram', gram: 'gram', piece: 'piece', bunch: 'bunch', l: 'litre', litre: 'litre', dozen: 'dozen', string: 'string', box: 'piece' };
-const toUnit = (u) => UNIT_MAP[lists.normUnit(u)] || (EXPRESS_UNITS.includes(String(u || '').toLowerCase()) ? String(u).toLowerCase() : '');
+const eu = require('../utils/expressUnits');
+const EXPRESS_UNITS = eu.UNITS;
+const toUnit = (u) => eu.normalize(u) || eu.normalize(lists.normUnit(u));
 
 const HEAD = {
   name: /^(item|items|product|products|name|item name|product name|particular|particulars|vegetable|fruit|பெயர்)$/,

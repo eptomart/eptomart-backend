@@ -91,3 +91,11 @@ test('BU-09 template is an Excel file with the right columns and is access-contr
   const rows = await svc.readTable(res.body, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 't.xlsx');
   assert.equal(rows[0].name, 'Tomato'); assert.equal(rows[0].mrp, 40); assert.equal(rows[0].price, 35); assert.equal(rows[0].nameTanglish, 'thakkali');
 });
+
+test('BU-10 shared unit list: new units and aliases', () => {
+  const eu = require('../../src/utils/expressUnits');
+  for (const u of ['string', 'box', 'pack', 'bag', 'crate', 'tray', 'bottle', 'leaf', 'ml']) assert.ok(eu.UNITS.includes(u), u);
+  assert.equal(eu.normalize('Strings'), 'string'); assert.equal(eu.normalize('boxes'), 'box'); assert.equal(eu.normalize('Pkt'), 'pack'); assert.equal(eu.normalize('GMs'), 'gram'); assert.equal(eu.normalize('xyz'), '');
+  assert.equal(svc.toUnit('2 strings'.split(' ')[1]), 'string'); assert.equal(svc.toUnit('box'), 'box');
+  assert.ok(require('../../src/models/ExpressProduct').schema.path('unit').enumValues.includes('crate'));
+});

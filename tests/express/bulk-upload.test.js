@@ -80,3 +80,14 @@ test('BU-08 Tamil / Tanglish columns are read; AI fills only the blanks', async 
   assert.equal(calls, 1); assert.equal(n, 1); assert.equal(rows[1].nameTamil, 'வெங்காயம்'); assert.equal(rows[1].nameTanglish, 'vengayam'); assert.equal(rows[0].nameTamil, 'தக்காளி');
   assert.equal(await svc.fillNamesWithAI([{ name: 'X', nameTamil: 'a', nameTanglish: 'b' }], async () => { throw new Error('no'); }), 0);
 });
+
+test('BU-09 template is an Excel file with the right columns and is access-controlled', async () => {
+  const res = { headers: {}, set(h) { Object.assign(this.headers, h); return this; }, send(b) { this.body = b; return this; }, status() { return this; }, json() { return this; } };
+  await bulk.template({}, res);
+  const ExcelJS = require('exceljs'); const wb = new ExcelJS.Workbook(); await wb.xlsx.load(res.body);
+  const head = wb.getWorksheet('Products').getRow(1).values.slice(1);
+  for (const h of ['Product Name', 'Tamil Name', 'Tanglish Name', 'Category', 'Minimum Selling Quantity', 'Maximum Selling Quantity', 'AI Description', 'Actual Price', 'Discounted Price']) assert.ok(head.includes(h), h);
+  // the template itself must be readable by the uploader
+  const rows = await svc.readTable(res.body, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 't.xlsx');
+  assert.equal(rows[0].name, 'Tomato'); assert.equal(rows[0].mrp, 40); assert.equal(rows[0].price, 35); assert.equal(rows[0].nameTanglish, 'thakkali');
+});

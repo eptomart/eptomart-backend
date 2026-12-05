@@ -135,3 +135,33 @@ exports.searchKoyambedu = async (req, res) => {
   const rows = await KoyambeduProduct.find({ isActive: true, name: new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') }).select('name unit currentPrice').limit(12).lean();
   res.json({ success: true, products: rows.map(p => ({ _id: p._id, name: p.name, unit: p.unit, price: p.currentPrice })) });
 };
+
+// GET /express/admin/bulk-upload/template — an Excel template (with sample rows and notes) to download or share
+exports.template = async (req, res) => {
+  try {
+    const ExcelJS = require('exceljs'); const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Products');
+    const cols = [['Product Name', 26], ['Tamil Name', 18], ['Tanglish Name', 18], ['Category', 18], ['Unit', 10], ['Minimum Selling Quantity', 14], ['Maximum Selling Quantity', 14], ['AI Description', 36], ['Actual Price', 12], ['Discounted Price', 14], ['Cost', 10], ['Stock', 10]];
+    ws.columns = cols.map(([header, width]) => ({ header, width }));
+    ws.getRow(1).eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF16A34A' } }; c.alignment = { wrapText: true, vertical: 'middle' }; });
+    ws.getRow(1).height = 32; ws.views = [{ state: 'frozen', ySplit: 1 }];
+    ws.addRow(['Tomato', 'தக்காளி', 'thakkali', 'Vegetables', 'kg', 1, 10, 'Fresh country tomato', 40, 35, 28, 50]);
+    ws.addRow(['Soap Bar', '', '', 'Personal Care', 'piece', 1, 5, '', 30, 25, 20, 12]);
+    const help = wb.addWorksheet('How to fill');
+    help.columns = [{ width: 28 }, { width: 90 }];
+    [['Product Name', 'Required. Looked up in Koyambedu Daily first; if not found a new product is created for the chosen store.'],
+     ['Tamil Name / Tanglish Name', 'Optional. Leave blank and AI will fill them in when you preview the file.'],
+     ['Category', 'Optional. Created for the store automatically if it does not exist.'],
+     ['Unit', 'kg, gram, piece, bunch, litre or dozen.'],
+     ['Minimum / Maximum Selling Quantity', 'Optional. Smallest and largest quantity a customer can order.'],
+     ['AI Description', 'Optional. Leave blank to have AI write one for new products.'],
+     ['Actual Price', 'The price shown struck-through (MRP). Must be higher than the Discounted Price.'],
+     ['Discounted Price', 'The selling price customers pay.'],
+     ['Cost', 'Your buying cost per unit. If blank for a new product, the selling price is used.'],
+     ['Stock', 'Opening stock to add to the store.']].forEach(r => help.addRow(r));
+    help.getColumn(1).font = { bold: true };
+    const buf = await wb.xlsx.writeBuffer();
+    res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': 'attachment; filename="express-bulk-upload-template.xlsx"' });
+    res.send(Buffer.from(buf));
+  } catch (e) { console.error('[bulkUpload.template]', e); res.status(500).json({ success: false, message: 'Could not build the template' }); }
+};

@@ -147,6 +147,7 @@ const { protectSuperAdmin } = require('../middleware/adminAuth');
 router.get ('/bulk-upload/access',            protectSuperAdmin, bulk.access);
 router.post('/bulk-upload/parse',             protectSuperAdmin, bulk.bulkUploaderOnly, bulk.uploadMiddleware, bulk.parse);
 router.post('/bulk-upload/apply',             protectSuperAdmin, bulk.bulkUploaderOnly, bulk.apply);
+router.get ('/bulk-upload/template',          protectSuperAdmin, bulk.bulkUploaderOnly, bulk.template);
 router.get ('/bulk-upload/koyambedu-search',  protectSuperAdmin, bulk.bulkUploaderOnly, bulk.searchKoyambedu);
 
 module.exports = router;

@@ -44,9 +44,11 @@ const OFFER_DEFS = [
 ];
 // distanceKm (nearest Eptomart hub): an offer with maxKm > 0 is NOT offered beyond that distance (0 = anywhere).
 // hub (nearest hub's own radius, set per hub by Super Admin) wins over the offer's default maxKm.
+const DEFAULT_FREE_KM = 30; // blank / 0 radius used to mean "anywhere" — a 350 km order got free delivery. Now defaults to 30 km.
 function offerStatuses(cfg, subtotal, distanceKm, hub) {
   const st = Number(subtotal) || 0;
-  const radius = (d) => { const h = hub?.[d.key === 'delivery' ? 'freeDeliveryKm' : 'freePlatformKm']; return (h !== null && h !== undefined) ? Number(h) : Number(cfg[d.cfgKey].maxKm) || 0; };
+  // hub value: a number sets that hub's radius (0 = deliberately no limit at this hub); blank → offer's radius → 30 km default
+  const radius = (d) => { const h = hub?.[d.key === 'delivery' ? 'freeDeliveryKm' : 'freePlatformKm']; if (h !== null && h !== undefined) return Number(h); const own = Number(cfg[d.cfgKey].maxKm) || 0; return own > 0 ? own : DEFAULT_FREE_KM; };
   const inRange = (d) => { const r = radius(d); return !(r > 0) || distanceKm == null || Number(distanceKm) <= r; };
   return OFFER_DEFS.filter(d => cfg?.[d.cfgKey]?.enabled && inRange(d)).map(d => {
     const c = cfg[d.cfgKey], minOrder = Math.max(0, Number(c.minOrder) || 0), percent = clampPct(c.percent ?? 100) || 100;
@@ -68,4 +70,4 @@ function resolveOffers(waiver, cfg, subtotal, picked, distanceKm, hub) {
   return { pcts: out, applied: keys };
 }
 
-module.exports = { clampPct, effectivePercents, applyFeeDiscount, offerStatuses, resolveOffers };
+module.exports = { DEFAULT_FREE_KM, clampPct, effectivePercents, applyFeeDiscount, offerStatuses, resolveOffers };

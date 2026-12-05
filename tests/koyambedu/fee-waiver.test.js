@@ -95,7 +95,7 @@ test('OF-06 offer limited to maxKm of nearest hub', () => {
   assert.equal(offerStatuses(cfg, 100, 24.9).length, 1);
   assert.equal(offerStatuses(cfg, 100, 25).length, 1);
   assert.equal(offerStatuses(cfg, 100, 25.1).length, 0);
-  assert.equal(offerStatuses({ freeDelivery: { enabled: true, minOrder: 0, maxKm: 0 } }, 100, 400).length, 1);
+  assert.equal(offerStatuses({ freeDelivery: { enabled: true, minOrder: 0, maxKm: 0 } }, 100, 400).length, 0);   // unset radius → 30 km default, not anywhere
   assert.throws(() => resolveOffers({}, cfg, 100, ['delivery'], 30), e => /not available/.test(e.message));
   assert.deepEqual(resolveOffers({}, cfg, 100, ['delivery'], 10).applied, ['delivery']);
 });

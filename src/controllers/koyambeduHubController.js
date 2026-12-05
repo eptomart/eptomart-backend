@@ -12,7 +12,7 @@ exports.list = async (req, res) => {
     const doc = await KoyambeduSettings.getGlobal();
     const stores = await ExpressStore.find({ isArchived: false }).select('name city address location isActive').sort({ name: 1 }).lean();
     res.json({
-      success: true,
+      success: true, maxDeliveryKm: doc.maxDeliveryKm || 0,
       hubs: (doc.hubs || []).map(h => ({ _id: h._id, name: h.name, lat: h.lat, lng: h.lng, expressStore: h.expressStore || null, isActive: h.isActive !== false, freeDeliveryKm: h.freeDeliveryKm ?? null, freePlatformKm: h.freePlatformKm ?? null, deliveryTiers: h.deliveryTiers || [] })),
       expressStores: stores.map(s => ({ _id: s._id, name: s.name, city: s.city, address: s.address, lat: s.location?.lat, lng: s.location?.lng, isActive: s.isActive })),
     });
@@ -55,7 +55,7 @@ exports.save = async (req, res) => {
       for (let i = 1; i < tiers.length; i++) if (tiers[i].upToKm === tiers[i - 1].upToKm) return res.status(400).json({ success: false, message: `"${name}": two tiers end at ${tiers[i].upToKm} km` });
       hubs.push({ name, lat, lng, deliveryTiers: tiers, expressStore: st ? st._id : null, isActive: h.isActive !== false, freeDeliveryKm: fd, freePlatformKm: fp });
     }
-    const doc = await KoyambeduSettings.findOneAndUpdate({ key: 'global' }, { $set: { hubs } }, { upsert: true, new: true, setDefaultsOnInsert: true });
-    res.json({ success: true, hubs: doc.hubs });
+    const doc = await KoyambeduSettings.findOneAndUpdate({ key: 'global' }, { $set: { hubs, maxDeliveryKm: (() => { const v = Number(req.body.maxDeliveryKm); return Number.isFinite(v) && v >= 0 ? Math.min(v, 5000) : 0; })() } }, { upsert: true, new: true, setDefaultsOnInsert: true });
+    res.json({ success: true, hubs: doc.hubs, maxDeliveryKm: doc.maxDeliveryKm || 0 });
   } catch (e) { console.error('[hubs.save]', e); res.status(500).json({ success: false, message: 'Failed to save hubs' }); }
 };

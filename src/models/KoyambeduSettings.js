@@ -127,6 +127,9 @@ const koyambeduSettingsSchema = new mongoose.Schema({
   // (expressStore set — coordinates copied from that store) or a custom pin.
   // With no active hubs, distance falls back to the Koyambedu market so
   // behaviour is unchanged until the admin adds a hub.
+  // Farthest distance (km) from the nearest hub we deliver to. 0 = no limit.
+  maxDeliveryKm: { type: Number, default: 0, min: 0 },
+
   hubs: {
     type: [{
       name:         { type: String, required: true, trim: true },

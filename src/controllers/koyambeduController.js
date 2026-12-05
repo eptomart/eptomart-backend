@@ -538,6 +538,8 @@ const checkDeliveryAvailability = async (req, res) => {
     }
   }
   const kmRounded = Math.round(distanceKm * 10) / 10;
+  { const mx = Number((await KoyambeduSettings.findOne({ key: 'global' }).select('maxDeliveryKm').lean())?.maxDeliveryKm) || 0;
+    if (mx > 0 && distanceKm > mx) return res.json({ success: true, available: false, distanceKm: kmRounded, message: `Sorry, we deliver only within ${mx} km of our hubs. Your address is about ${Math.round(distanceKm)} km away.` }); }
 
   // Combo carts (feature toggle ON + combo item present) preview the
   // Super-Admin-managed combo distance-tiered charge here too, so what the
@@ -959,6 +961,8 @@ const placeOrder = async (req, res) => {
 
   // ── 2. Distance check ─────────────────────────────────────
   const { distanceKm, hubName, hub: nearHub } = await KoyambeduSettings.distanceFromNearestHub(Number(buyerLocation.lat), Number(buyerLocation.lng));
+  { const mx = Number((await KoyambeduSettings.findOne({ key: 'global' }).select('maxDeliveryKm').lean())?.maxDeliveryKm) || 0;
+    if (mx > 0 && distanceKm > mx) return res.status(400).json({ success: false, message: `Sorry, we deliver only within ${mx} km of our hubs. Your address is about ${Math.round(distanceKm)} km away.` }); }
   // ── 3. Address ────────────────────────────────────────────
   if (!shippingAddress?.fullName || !shippingAddress?.addressLine1 || !shippingAddress?.pincode) {
     return res.status(400).json({ success: false, message: 'Full shipping address required' });

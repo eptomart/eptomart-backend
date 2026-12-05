@@ -27,20 +27,22 @@ test('CAT-02 duplicate name (any case) rejected', async () => {
   reset([{ _id: 'c9', name: 'Dairy', store: null }]); const r = await call('createCategory', { name: 'dairy' });
   assert.equal(r.statusCode, 409);
 });
-test('CAT-03 only admin can create a shared category', async () => {
+test('CAT-03 admin "add to every store" makes separate copies per store; owner never shares', async () => {
+  const Store = require('../../src/models/ExpressStore');
+  Store.find = () => chain([{ _id: 's2' }, { _id: 's3' }]);
   reset(); let r = await call('createCategory', { name: 'Snacks', shared: true }, false);
-  assert.equal(created[0].store, 's1');
+  assert.equal(created.length, 1); assert.equal(created[0].store, 's1');
   reset(); r = await call('createCategory', { name: 'Snacks', shared: true }, true);
-  assert.equal(created[0].store, null); assert.equal(r.body.category.shared, true);
+  assert.deepEqual(created.map(c => c.store), ['s1', 's2', 's3']); assert.equal(r.body.category.shared, false); assert.equal(r.body.copies, 2);
 });
 test('CAT-04 empty name rejected', async () => {
   reset(); assert.equal((await call('createCategory', { name: '  ' })).statusCode, 400);
 });
-test('CAT-05 owner cannot edit or delete a shared category; admin can', async () => {
-  reset([{ _id: 'c1', name: 'Fruits', store: null }]);
-  assert.equal((await call('renameCategory', { name: 'Fresh Fruits' }, false, { id: 'c1' })).statusCode, 403);
-  assert.equal((await call('deleteCategory', {}, false, { id: 'c1' })).statusCode, 403);
-  assert.equal((await call('renameCategory', { name: 'Fresh Fruits' }, true, { id: 'c1' })).body.success, true);
+test('CAT-05 a store can only change its own categories — another store\'s is not found', async () => {
+  reset([{ _id: 'c1', name: 'Fruits', store: 's2' }, { _id: 'c9', name: 'Veg', store: 's1' }]);
+  assert.equal((await call('renameCategory', { name: 'Fresh Fruits' }, true, { id: 'c1' })).statusCode, 404);
+  assert.equal((await call('deleteCategory', {}, true, { id: 'c1' })).statusCode, 404);
+  assert.equal((await call('renameCategory', { name: 'Greens' }, false, { id: 'c9' })).body.success, true);
 });
 test('CAT-06 delete blocked while products use it', async () => {
   reset([{ _id: 'c2', name: 'Dairy', store: 's1' }]); Prod.countDocuments = async () => 3;

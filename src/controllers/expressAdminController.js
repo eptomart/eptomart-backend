@@ -1939,17 +1939,20 @@ const catRx = (n) => new RegExp(`^${String(n).trim().replace(/[.*+?^${}()|[\]\\]
 async function ensureAdminCategory(storeId, name) {
   const n = String(name || '').trim().slice(0, 60);
   if (!n) return null;
-  const hit = await ExpressCategory.findOne({ name: catRx(n), $or: [{ store: null }, ...(storeId ? [{ store: storeId }] : [])] }).lean();
+  if (!storeId) return n;   // company-wide product: no shared category record — every store keeps its own list
+  const hit = await ExpressCategory.findOne({ name: catRx(n), store: storeId }).lean();
   if (hit) return hit.name;
-  try { return (await ExpressCategory.create({ name: n, store: storeId || null, createdBy: 'admin' })).name; }
+  try { return (await ExpressCategory.create({ name: n, store: storeId, createdBy: 'admin' })).name; }
   catch (e) { if (e.code === 11000) return n; throw e; }
 }
 // GET /express/admin/categories?store=<id>
 const listAdminCategories = async (req, res) => {
   try {
     const store = req.query.store || null;
-    const cats = await ExpressCategory.find({ isActive: true, $or: [{ store: null }, ...(store ? [{ store }] : [])] }).sort({ sortOrder: 1, name: 1 }).lean();
-    res.json({ success: true, categories: cats.map(c => ({ _id: c._id, name: c.name, shared: !c.store })) });
+    // a store's own list; with no store chosen, the distinct names across stores (for company-wide products)
+    const cats = await ExpressCategory.find({ isActive: true, ...(store ? { store } : { store: { $ne: null } }) }).sort({ sortOrder: 1, name: 1 }).lean();
+    const seen = new Set(); const out = cats.filter(c => { const k = c.name.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+    res.json({ success: true, categories: out.map(c => ({ _id: c._id, name: c.name, shared: false })) });
   } catch (err) { console.error('[express.listAdminCategories]', err.message); fail(res, 500, 'Failed to load categories'); }
 };
 // POST /express/admin/categories { name, store? } — store omitted = shared with every store
@@ -1959,7 +1962,7 @@ const createAdminCategory = async (req, res) => {
     if (!name) return fail(res, 400, 'Enter a category name');
     if (name.length > 60) return fail(res, 400, 'Category name is too long');
     const saved = await ensureAdminCategory(req.body?.store || null, name);
-    res.status(201).json({ success: true, category: { name: saved, shared: !req.body?.store } });
+    res.status(201).json({ success: true, category: { name: saved, shared: false } });
   } catch (err) { console.error('[express.createAdminCategory]', err.message); fail(res, 500, 'Failed to create category'); }
 };
 

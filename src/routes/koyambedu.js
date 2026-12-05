@@ -460,6 +460,7 @@ router.patch('/admin/schedule/:id/slots/:slotKey/capacity',       protectSuperAd
 const hubCtrl = require('../controllers/koyambeduHubController');
 router.get('/admin/hubs', protectSuperAdmin, hubCtrl.list);
 router.put('/admin/hubs', protectSuperAdmin, hubCtrl.save);
+router.get('/admin/hubs/explain', protectSuperAdmin, hubCtrl.explain);
 const waCtrl = require('../controllers/whatsappWebhookController');
 router.get   ('/admin/whatsapp/messages',           protectSuperAdmin, waCtrl.listMessages);
 router.get   ('/admin/whatsapp/messages/export',    protectSuperAdmin, waCtrl.exportMessages);

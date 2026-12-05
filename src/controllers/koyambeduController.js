@@ -9467,6 +9467,7 @@ module.exports = {
   procurementReport, slotWiseReport, destinationReport,
   // F10: Dashboard stats
   dashboardStats,
+  computeKoyambeduCharges, feeWaiverFor,
   // F12: Special Requests
   submitSpecialRequest, getSpecialRequests, updateSpecialRequest,
   // Admin costs

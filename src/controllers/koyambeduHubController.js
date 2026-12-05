@@ -59,3 +59,32 @@ exports.save = async (req, res) => {
     res.json({ success: true, hubs: doc.hubs, maxDeliveryKm: doc.maxDeliveryKm || 0 });
   } catch (e) { console.error('[hubs.save]', e); res.status(500).json({ success: false, message: 'Failed to save hubs' }); }
 };
+
+// GET /admin/hubs/explain?lat=&lng= — "why is delivery free here?" Shows the nearest hub, its limits and the charge a light / normal order gets.
+exports.explain = async (req, res) => {
+  try {
+    const lat = Number(req.query.lat), lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return res.status(400).json({ success: false, message: 'Enter valid coordinates' });
+    const kc = require('./koyambeduController');
+    const { offerStatuses, applyFeeDiscount } = require('../utils/koyambeduFeeDiscount');
+    const { distanceKm, hubName, hub } = await KoyambeduSettings.distanceFromNearestHub(lat, lng);
+    const doc = await KoyambeduSettings.findOne({ key: 'global' }).select('hubs maxDeliveryKm').lean();
+    const offers = await KoyambeduSettings.getOffers();
+    const waiver = await KoyambeduSettings.getFeeDiscount();
+    const kmR = Math.round(distanceKm * 10) / 10;
+    const light = kc.computeKoyambeduCharges(distanceKm, { bunchCount: 0, nonBunchWeightKg: 5 }, hub?.deliveryTiers);
+    const normal = kc.computeKoyambeduCharges(distanceKm, { bunchCount: 0, nonBunchWeightKg: 60 }, hub?.deliveryTiers);
+    const w = (c) => applyFeeDiscount(c, { deliveryPercent: waiver.deliveryPercent, platformPercent: waiver.platformPercent }).deliveryCharge;
+    const free = offerStatuses(offers, 1e9, distanceKm, hub).find(o => o.key === 'delivery');
+    const reasons = [];
+    const tier = KoyambeduSettings.tierCharge(hub?.deliveryTiers, distanceKm);
+    if (tier !== null) reasons.push(`Hub tier sets the delivery charge to ₹${tier} at ${kmR} km.`);
+    if (waiver.deliveryPercent > 0) reasons.push(`The global fee waiver takes ${waiver.deliveryPercent}% off delivery for EVERY customer at any distance (Offers/Fee waiver settings).`);
+    if (free) reasons.push(`"Free delivery" is offered here (${kmR} km is inside the radius) — the customer must tap Apply, minimum order ₹${free.minOrder}, ${free.percent}% off.`);
+    else reasons.push(`"Free delivery" offer is NOT available at ${kmR} km (outside the radius or switched off).`);
+    if (doc?.maxDeliveryKm > 0 && distanceKm > doc.maxDeliveryKm) reasons.push(`Beyond the maximum delivery distance (${doc.maxDeliveryKm} km) — orders are blocked.`);
+    res.json({ success: true, distanceKm: kmR, hubName, hubFreeDeliveryKm: hub?.freeDeliveryKm ?? null, offerDefaultKm: offers.freeDelivery?.maxKm || 0, offerEnabled: !!offers.freeDelivery?.enabled,
+      tiers: hub?.deliveryTiers || [], globalWaiverPercent: waiver.deliveryPercent, lightOrderCharge: w(light), normalOrderCharge: w(normal), reasons,
+      allHubs: (doc?.hubs || []).map(h => ({ name: h.name, active: h.isActive !== false, freeDeliveryKm: h.freeDeliveryKm ?? null })) });
+  } catch (e) { console.error('[hubs.explain]', e); res.status(500).json({ success: false, message: 'Could not check this address' }); }
+};

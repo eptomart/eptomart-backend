@@ -79,6 +79,8 @@ const expressStoreSchema = new mongoose.Schema({
     view:          { type: String, enum: ['grid', 'list'], default: 'grid' },          // product cards: grid or one-per-row list
     columns:       { type: Number, enum: [2, 3], default: 2 },                          // grid columns on phones/tablets
     categoryStyle: { type: String, enum: ['chips', 'sections', 'tiles'], default: 'chips' }, // chips = filter pills, sections = all categories stacked with headings, tiles = picture tiles
+    homeStyle:     { type: String, enum: ['classic', 'app'], default: 'classic' },     // classic = list/grid page; app = Swiggy/Zomato-style home (hero, category circles, deal rails)
+    animations:    { type: Boolean, default: true },                                    // blinking offers, pop-in, shimmer
     categoryOrder: { type: [String], default: [] },                                     // names, first = top
     hiddenCategories: { type: [String], default: [] },                                  // hidden from the shop
   },

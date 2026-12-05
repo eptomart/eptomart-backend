@@ -405,6 +405,7 @@ const generateDescription = async (req, res) => {
 // GET/PATCH /owner/shop-layout — how this store's shop looks to customers (owner, or admin acting as the store).
 const LAYOUT_VIEWS = ['grid', 'list']; const LAYOUT_CATS = ['chips', 'sections', 'tiles'];
 const layoutOf = (st) => ({ view: st?.shopLayout?.view || 'grid', columns: st?.shopLayout?.columns || 2, categoryStyle: st?.shopLayout?.categoryStyle || 'chips',
+  homeStyle: st?.shopLayout?.homeStyle || 'classic', animations: st?.shopLayout?.animations !== false,
   categoryOrder: st?.shopLayout?.categoryOrder || [], hiddenCategories: st?.shopLayout?.hiddenCategories || [] });
 const getShopLayout = async (req, res) => {
   try {
@@ -419,6 +420,8 @@ const setShopLayout = async (req, res) => {
     if (b.view !== undefined) { if (!LAYOUT_VIEWS.includes(b.view)) return fail(res, 400, 'Choose grid or list'); set['shopLayout.view'] = b.view; }
     if (b.columns !== undefined) { if (![2, 3].includes(Number(b.columns))) return fail(res, 400, 'Columns must be 2 or 3'); set['shopLayout.columns'] = Number(b.columns); }
     if (b.categoryStyle !== undefined) { if (!LAYOUT_CATS.includes(b.categoryStyle)) return fail(res, 400, 'Choose chips, sections or tiles'); set['shopLayout.categoryStyle'] = b.categoryStyle; }
+    if (b.homeStyle !== undefined) { if (!['classic', 'app'].includes(b.homeStyle)) return fail(res, 400, 'Choose a home style'); set['shopLayout.homeStyle'] = b.homeStyle; }
+    if (b.animations !== undefined) set['shopLayout.animations'] = !!b.animations;
     const names = (v) => [...new Set((Array.isArray(v) ? v : []).map(x => String(x).trim()).filter(Boolean))].slice(0, 100);
     if (b.categoryOrder !== undefined) set['shopLayout.categoryOrder'] = names(b.categoryOrder);
     if (b.hiddenCategories !== undefined) set['shopLayout.hiddenCategories'] = names(b.hiddenCategories);

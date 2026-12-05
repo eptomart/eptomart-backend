@@ -114,11 +114,17 @@ exports.apply = async (req, res) => {
           await upsertOnlineListing(storeId, { expressProductId: p._id }, { isEnabled: !!goLive, price: price ?? undefined, mrp }, req.user._id);
           productId = p._id; tally.create++;
         }
+        // The product must exist in THIS store (availability + stock row) or it can't be added to a cart or sold at the counter.
+        if (productId) {
+          const upd = { $setOnInsert: { store: storeId, product: productId } };
+          upd.$set = { isAvailable: true, ...(price != null && Number.isFinite(price) && price >= 0 ? { priceOverride: price } : {}) };   // counter price follows the upload
+          await ExpressStoreProduct.findOneAndUpdate({ store: storeId, product: productId }, upd, { upsert: true });
+        }
         const stock = r.stock != null && r.stock !== '' ? Number(r.stock) : null;
         if (productId && stock != null && Number.isFinite(stock) && stock >= 0 && (stock > 0 || stockMode === 'set')) {
           const prev = (await ExpressStoreProduct.findOne({ store: storeId, product: productId }).select('stockQty').lean())?.stockQty || 0;
           const upd = stockMode === 'set' ? { $set: { stockQty: stock } } : { $inc: { stockQty: stock } };
-          const sp = await ExpressStoreProduct.findOneAndUpdate({ store: storeId, product: productId }, { ...upd, $setOnInsert: { store: storeId, product: productId, isAvailable: true } }, { new: true, upsert: true });
+          const sp = await ExpressStoreProduct.findOneAndUpdate({ store: storeId, product: productId }, { ...upd, $setOnInsert: { store: storeId, product: productId } }, { new: true, upsert: true });
           await ExpressStockLog.create({ store: storeId, product: productId, type: 'addition', qty: Math.abs(sp.stockQty - prev), previousQty: prev, newQty: sp.stockQty, reason: 'Bulk upload', actorType: 'admin', actorName: req.user?.name || 'Admin' }).catch(() => {});
         }
         results.push({ name: label, status: r.action, note });
@@ -176,4 +182,20 @@ exports.setAlwaysInStock = async (req, res) => {
     try { require('../utils/ttlCache').invalidate('express:cat:'); } catch { /* ignore */ }
     res.json({ success: true, store: { _id: st._id, name: st.name, alwaysInStock: st.alwaysInStock } });
   } catch (e) { console.error('[alwaysInStock]', e); res.status(500).json({ success: false, message: 'Could not update the store' }); }
+};
+
+// POST /express/admin/bulk-upload/repair { storeId } — products uploaded earlier that never got a store stock row
+// (so they could not be added to a cart or sold at the counter) are linked to the store now. Stock stays 0 until topped up.
+exports.repair = async (req, res) => {
+  try {
+    const storeId = req.body?.storeId; if (!storeId) return res.status(400).json({ success: false, message: 'Choose a store' });
+    const ExpressOnlineListing = require('../models/ExpressOnlineListing');
+    const listings = await ExpressOnlineListing.find({ store: storeId, product: { $ne: null } }).select('product price').lean();
+    let fixed = 0;
+    for (const l of listings) {
+      const r = await ExpressStoreProduct.updateOne({ store: storeId, product: l.product }, { $setOnInsert: { store: storeId, product: l.product, isAvailable: true, ...(l.price != null ? { priceOverride: l.price } : {}) } }, { upsert: true });
+      if (r.upsertedCount || r.upserted) fixed++;
+    }
+    res.json({ success: true, checked: listings.length, fixed });
+  } catch (e) { console.error('[bulkUpload.repair]', e); res.status(500).json({ success: false, message: 'Repair failed' }); }
 };

@@ -146,6 +146,7 @@ const bulk = require('../controllers/expressBulkUploadController');
 const { protectSuperAdmin } = require('../middleware/adminAuth');
 router.get ('/bulk-upload/access',            protectSuperAdmin, bulk.access);
 router.post('/bulk-upload/parse',             protectSuperAdmin, bulk.bulkUploaderOnly, bulk.uploadMiddleware, bulk.parse);
+router.post('/bulk-upload/repair',            protectSuperAdmin, bulk.bulkUploaderOnly, bulk.repair);
 router.post('/bulk-upload/apply',             protectSuperAdmin, bulk.bulkUploaderOnly, bulk.apply);
 router.patch('/stores/:storeId/always-in-stock', protectSuperAdmin, bulk.bulkUploaderOnly, bulk.setAlwaysInStock);
 router.get ('/bulk-upload/template',          protectSuperAdmin, bulk.bulkUploaderOnly, bulk.template);

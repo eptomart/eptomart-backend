@@ -99,3 +99,21 @@ test('BU-10 shared unit list: new units and aliases', () => {
   assert.equal(svc.toUnit('2 strings'.split(' ')[1]), 'string'); assert.equal(svc.toUnit('box'), 'box');
   assert.ok(require('../../src/models/ExpressProduct').schema.path('unit').enumValues.includes('crate'));
 });
+
+test('BU-11 every uploaded product gets a store row (available, counter price) even with no stock column', async () => {
+  const Cat = require('../../src/models/ExpressCategory'), Prod = require('../../src/models/ExpressProduct'), Store = require('../../src/models/ExpressStore');
+  const SP = require('../../src/models/ExpressStoreProduct'), Log = require('../../src/models/ExpressStockLog');
+  const admin = require('../../src/controllers/expressAdminController');
+  Store.findById = () => ({ select: () => ({ lean: async () => ({ name: 'S1' }) }) });
+  Cat.findOne = () => ({ select: () => ({ lean: async () => ({ name: 'Fruits' }) }), lean: async () => ({ name: 'Fruits' }) });
+  Prod.create = async (d) => ({ _id: 'pNew', ...d });
+  const calls = [];
+  SP.findOneAndUpdate = async (q, u) => { calls.push({ q, u }); return { stockQty: 0 }; };
+  SP.findOne = () => ({ select: () => ({ lean: async () => null }) }); Log.create = async () => ({});
+  const orig = admin._bulk.upsertOnlineListing; admin._bulk.upsertOnlineListing = async () => ({ product: 'x' });
+  const res = fakeRes();
+  await bulk.apply({ user: { _id: 'u', name: 'A' }, body: { storeId: 's1', goLive: true, rows: [{ action: 'create', name: 'Guava', category: 'Fruits', unit: 'kg', price: 65, cost: 50 }] } }, res);
+  admin._bulk.upsertOnlineListing = orig;
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].u.$set.isAvailable, true); assert.equal(calls[0].u.$set.priceOverride, 65); assert.equal(String(calls[0].q.product), 'pNew');
+});

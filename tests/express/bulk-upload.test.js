@@ -49,3 +49,23 @@ test('BU-06 file columns: actual (slashed) price, discounted price, min/max sell
   assert.equal(out[0].warn.filter(w => /Actual price|Max quantity/.test(w)).length, 0);
   assert.ok(out[1].warn.some(w => /Actual price/.test(w))); assert.ok(out[1].warn.some(w => /Max quantity/.test(w)));
 });
+
+test('BU-07 apply creates a missing category for the store and reuses an existing one (case-insensitive)', async () => {
+  const Cat = require('../../src/models/ExpressCategory'), Prod = require('../../src/models/ExpressProduct'), Store = require('../../src/models/ExpressStore');
+  const SP = require('../../src/models/ExpressStoreProduct'), Log = require('../../src/models/ExpressStockLog');
+  const admin = require('../../src/controllers/expressAdminController');
+  const cats = [{ _id: 'c1', name: 'Fruits', store: 's1' }]; const made = [];
+  Store.findById = () => ({ select: () => ({ lean: async () => ({ name: 'S1' }) }) });
+  Cat.findOne = (q) => ({ select: () => ({ lean: async () => cats.find(c => String(c.store) === String(q.store) && q.name.test(c.name)) || null }), lean: async () => cats.find(c => String(c.store) === String(q.store) && q.name.test(c.name)) || null });
+  Cat.create = async (d) => { cats.push({ _id: 'n' + cats.length, ...d }); made.push(d.name); return d; };
+  Prod.create = async (d) => ({ _id: 'p' + made.length + d.name, ...d });
+  SP.findOne = () => ({ select: () => ({ lean: async () => null }) }); SP.findOneAndUpdate = async () => ({ stockQty: 0 }); Log.create = async () => ({});
+  // stub the listing writer used by apply
+  const m = require('module'); const origB = admin._bulk.upsertOnlineListing; admin._bulk.upsertOnlineListing = async () => ({ product: 'x' });
+  const res = fakeRes();
+  await bulk.apply({ user: { _id: 'u', name: 'A' }, body: { storeId: 's1', goLive: true, rows: [
+    { action: 'create', name: 'Guava', category: 'fruits', unit: 'kg', price: 65, cost: 50 },
+    { action: 'create', name: 'Soap', category: 'Personal Care', unit: 'piece', price: 25, cost: 20 }] } }, res);
+  admin._bulk.upsertOnlineListing = origB;
+  assert.equal(res.body.tally.create, 2); assert.deepEqual(res.body.categoriesCreated, ['Personal Care']); assert.deepEqual(made, ['Personal Care']);
+});

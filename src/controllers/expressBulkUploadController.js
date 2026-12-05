@@ -4,6 +4,8 @@ const KoyambeduProduct = require('../models/KoyambeduProduct');
 const ExpressProduct = require('../models/ExpressProduct');
 const ExpressStore = require('../models/ExpressStore');
 const ExpressStoreProduct = require('../models/ExpressStoreProduct');
+const ExpressCategory = require('../models/ExpressCategory');
+const catRx = (n) => new RegExp(`^${String(n).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
 const ExpressStockLog = require('../models/ExpressStockLog');
 const svc = require('../services/expressBulkUploadService');
 
@@ -31,8 +33,10 @@ exports.parse = async (req, res) => {
       ExpressProduct.find({ koyambeduProduct: { $exists: false }, $or: [{ ownerStore: storeId }, { ownerStore: null }] }).select('name unit ownerStore').lean(),
     ]);
     const rows = svc.classify(items, kbRows, existing);
+    const have = new Set((await ExpressCategory.find({ store: storeId, isActive: true }).select('name').lean()).map(c => c.name.toLowerCase()));
+    const newCategories = [...new Set(rows.filter(r => r.action !== 'koyambedu' && r.category).map(r => r.category.trim()))].filter(c => !have.has(c.toLowerCase()));
     const c = (a) => rows.filter(r => r.action === a).length;
-    res.json({ success: true, store: store.name, rows, stats: { total: rows.length, koyambedu: c('koyambedu'), update: c('update'), create: c('create') } });
+    res.json({ success: true, store: store.name, rows, newCategories, stats: { total: rows.length, koyambedu: c('koyambedu'), update: c('update'), create: c('create') } });
   } catch (e) {
     console.error('[bulkUpload.parse]', e.message);
     res.status(e.statusCode || 500).json({ success: false, message: e.statusCode ? e.message : `Could not read the file: ${e.message}` });
@@ -48,6 +52,15 @@ exports.apply = async (req, res) => {
     if (!store) return res.status(400).json({ success: false, message: 'Choose the Express store' });
     if (!Array.isArray(rows) || !rows.length) return res.status(400).json({ success: false, message: 'Nothing to upload' });
     const results = []; const tally = { koyambedu: 0, update: 0, create: 0, skipped: 0, failed: 0, described: 0 };
+    const createdCats = new Set();
+    // category for this store: reuse a matching one (case-insensitive) or create it
+    const ensureCat = async (name) => {
+      const n = String(name || '').trim(); if (!n) return null;
+      const had = await ExpressCategory.findOne({ store: storeId, name: catRx(n) }).select('name').lean();
+      const saved = await ensureAdminCategory(storeId, n);
+      if (!had && saved) createdCats.add(saved);
+      return saved;
+    };
     // Optional: write a description with AI for NEW products that came without one (best effort, never blocks the upload)
     let aiLeft = 150;
     const aiDescribe = async (r, unit) => {
@@ -83,6 +96,7 @@ exports.apply = async (req, res) => {
           if (!p) throw new Error('Product not found');
           await upsertOnlineListing(storeId, { expressProductId: p._id }, { isEnabled: !!goLive, price: price ?? undefined, mrp, procurementBaseCost: cost ?? undefined }, req.user._id);
           if (Object.keys(limits(r)).length) await ExpressProduct.updateOne({ _id: p._id }, { $set: limits(r) });
+          if (String(r.category || '').trim() && p.ownerStore && String(p.ownerStore) === String(storeId)) await ExpressProduct.updateOne({ _id: p._id }, { $set: { category: await ensureCat(r.category) } });
           productId = p._id; tally.update++;
         } else { // create — a new product that belongs to THIS store only
           const useCost = cost ?? price; if (useCost == null) throw new Error('Cost or price is required for a new product');
@@ -90,7 +104,7 @@ exports.apply = async (req, res) => {
           const unit = svc.toUnit(r.unit) || 'kg';
           const desc = (r.description && String(r.description).trim()) || await aiDescribe(r, unit);
           const doc = { name: label, description: desc || '', unit, isWeightBased: ['kg', 'gram'].includes(unit), procurementBaseCost: useCost, ownerStore: storeId,
-            category: (await ensureAdminCategory(storeId, r.category)) || null };
+            category: (await ensureCat(r.category)) || null };
           if (r.minQty > 0) doc.minOrderQty = Number(r.minQty); if (r.maxQty > 0) doc.maxOrderQty = Number(r.maxQty);
           const p = await ExpressProduct.create(doc);
           await upsertOnlineListing(storeId, { expressProductId: p._id }, { isEnabled: !!goLive, price: price ?? undefined, mrp }, req.user._id);
@@ -107,7 +121,7 @@ exports.apply = async (req, res) => {
       } catch (e) { tally.failed++; results.push({ name: label, status: 'failed', error: e.message }); }
     }
     try { require('../utils/ttlCache').invalidate(`express:cat:${storeId}`); } catch { /* ignore */ }
-    res.json({ success: true, store: store.name, tally, results });
+    res.json({ success: true, store: store.name, tally, categoriesCreated: [...createdCats], results });
   } catch (e) { console.error('[bulkUpload.apply]', e); res.status(500).json({ success: false, message: 'Bulk upload failed' }); }
 };
 

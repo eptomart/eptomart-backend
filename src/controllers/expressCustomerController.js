@@ -507,7 +507,7 @@ const _getOnlineCatalogueUncached = async (req, res) => {
       layout: {
         view: store.shopLayout?.view || 'grid', columns: store.shopLayout?.columns || 2, categoryStyle: store.shopLayout?.categoryStyle || 'chips',
         categoryOrder: store.shopLayout?.categoryOrder || [], hiddenCategories: store.shopLayout?.hiddenCategories || [],
-        hideMax: unlimitedMode, categoryImages, homeStyle: store.shopLayout?.homeStyle || 'classic', animations: store.shopLayout?.animations !== false,
+        hideMax: true, categoryImages, homeStyle: store.shopLayout?.homeStyle || 'classic', animations: store.shopLayout?.animations !== false,
       },
       delivery: {
         minOrderForFreeDelivery: feeConfig.minOrderForFreeDelivery,

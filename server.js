@@ -335,4 +335,8 @@ app.listen(PORT, () => {
 const { autoCancelExpired } = require('./src/controllers/uzhavarController');
 setInterval(autoCancelExpired, 2 * 60 * 1000);
 
+// ─── Express: confirm orders whose payment succeeded but the app never reported it (every minute) ───
+const { reconcilePendingPayments } = require('./src/controllers/expressCustomerController');
+setInterval(reconcilePendingPayments, 60 * 1000);
+
 module.exports = app;

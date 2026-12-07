@@ -1091,6 +1091,7 @@ const createRazorpayOrder = async (req, res) => {
           amount: Math.round(payable * 100),
           currency: 'INR',
           receipt: orderId,
+          payment_capture: 1,   // auto-capture so the webhook / sync see a captured payment, not just an authorised one
           notes: { expressOrderId: orderId, type: 'express_order' },
         });
 
@@ -1230,6 +1231,51 @@ async function confirmExpressPayment(order, { razorpayPaymentId, razorpaySignatu
   return order;
 }
 
+// Ask Razorpay directly what happened to this order's payment and confirm the order if it was paid. Safe to call any number
+// of times (idempotent): a paid order is returned as-is. This is what rescues orders when the app never reached verify-payment
+// (UPI app switch, lost network, app killed) and the webhook is late or not configured.
+async function syncExpressPayment(order, razorpay = getRazorpay()) {
+  if (order.paymentStatus === 'paid') return { status: 'paid', order };
+  if (order.isDemoOrder || !order.razorpayOrderId || /^(demo|wallet)_/.test(order.razorpayOrderId) || !razorpay) return { status: order.paymentStatus, order };
+  let list;
+  try { list = await razorpay.orders.fetchPayments(order.razorpayOrderId); } catch (e) { return { status: order.paymentStatus, order, error: e.message }; }
+  const items = list?.items || [];
+  let pay = items.find(p => p.status === 'captured');
+  if (!pay) {
+    const auth = items.find(p => p.status === 'authorized');   // authorised but not captured (auto-capture off) — capture it now
+    if (auth) { try { pay = await razorpay.payments.capture(auth.id, auth.amount, auth.currency || 'INR'); } catch (_) { pay = null; } }
+  }
+  if (!pay) return { status: items.some(p => p.status === 'failed') ? 'failed' : 'pending', order };
+  // re-read so two concurrent syncs (poller + user) don't both confirm
+  const fresh = await ExpressOrder.findById(order._id);
+  if (!fresh || fresh.paymentStatus === 'paid') return { status: 'paid', order: fresh || order };
+  await confirmExpressPayment(fresh, { razorpayPaymentId: pay.id, razorpaySignature: null });
+  return { status: 'paid', order: fresh, reconciled: true };
+}
+
+/** POST /express/orders/:orderId/sync-payment — the customer's app asks us to re-check this order's payment with Razorpay */
+const syncPayment = async (req, res) => {
+  try {
+    const order = await ExpressOrder.findOne({ _id: req.params.orderId, buyer: req.user._id });
+    if (!order) return fail(res, 404, 'Order not found');
+    const r = await syncExpressPayment(order);
+    res.json({ success: true, paymentStatus: r.status, reconciled: !!r.reconciled });
+  } catch (err) { console.error('[express.syncPayment]', err); fail(res, 500, 'Could not check the payment'); }
+};
+
+// Background safety net: every minute, re-check unpaid online orders from the last 24 h that are at least a minute old.
+async function reconcilePendingPayments() {
+  try {
+    if (require('mongoose').connection.readyState !== 1 || !getRazorpay()) return { checked: 0, fixed: 0 };
+    const now = Date.now();
+    const orders = await ExpressOrder.find({ paymentStatus: { $in: ['pending', 'failed'] }, isDemoOrder: { $ne: true }, razorpayOrderId: { $exists: true, $ne: null },
+      orderStatus: { $nin: ['cancelled'] }, createdAt: { $gte: new Date(now - 24 * 3600 * 1000), $lte: new Date(now - 60 * 1000) } }).sort({ createdAt: 1 }).limit(25);
+    let fixed = 0;
+    for (const o of orders) { const r = await syncExpressPayment(o); if (r.reconciled) { fixed++; console.log('[Express reconcile] confirmed', o.orderId); } }
+    return { checked: orders.length, fixed };
+  } catch (e) { console.error('[Express reconcile]', e.message); return { checked: 0, fixed: 0 }; }
+}
+
 /** POST /express/orders/verify-payment */
 const verifyPayment = async (req, res) => {
   try {
@@ -1292,7 +1338,7 @@ const expressRazorpayWebhook = async (req, res) => {
     if (sig !== expected) return res.status(400).json({ error: 'Invalid signature' });
 
     const payload = JSON.parse(rawBody.toString('utf8'));
-    if (payload.event === 'payment.captured') {
+    if (payload.event === 'payment.captured' || payload.event === 'order.paid') {
       const payment = payload.payload?.payment?.entity;
       const order = payment && await ExpressOrder.findOne({ razorpayOrderId: payment.order_id });
       if (order && order.paymentStatus !== 'paid') {
@@ -1439,7 +1485,7 @@ module.exports = {
   getStatus, getActiveBanners, findNearestStore, getCatalogue,
   listActiveStores, getStoreEta, getOnlineCatalogue, getOnlineCatalogueItem,
   getCart, addToCart, updateCartItem, clearCart,
-  getQuote, createRazorpayOrder, verifyPayment, expressRazorpayWebhook, confirmExpressPayment, getRazorpay,
+  getQuote, createRazorpayOrder, verifyPayment, syncPayment, syncExpressPayment, reconcilePendingPayments, expressRazorpayWebhook, confirmExpressPayment, getRazorpay,
   getMyOrders, getMyOrder, cancelMyOrder,
   notifyExpressBuyer,
   notifyExpressStoreTeam,

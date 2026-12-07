@@ -31,6 +31,7 @@ router.delete('/cart/clear', protect, ctrl.clearCart);
 router.post('/quote',                       protect, ctrl.getQuote);
 router.post('/orders/create-razorpay',      protect, ctrl.createRazorpayOrder);
 router.post('/orders/verify-payment',       protect, ctrl.verifyPayment);
+router.post('/orders/:orderId/sync-payment', protect, ctrl.syncPayment);
 // Server-to-server webhook — no auth middleware (Razorpay calls this
 // directly); authenticity is verified inside via the raw-body HMAC check
 // against RAZORPAY_WEBHOOK_SECRET. The matching express.raw() body-parser

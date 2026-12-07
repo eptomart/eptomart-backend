@@ -587,9 +587,20 @@ const checkDeliveryAvailability = async (req, res) => {
   let waived = { deliveryCharge: charges.deliveryCharge, originalDeliveryCharge: charges.originalDeliveryCharge, platformFee: previewPlatformFee, originalPlatformFee: previewOriginalPlatformFee };
   try { waived = applyFeeDiscount(waived, await feeWaiverFor(req.user?._id)); } catch (_) { /* non-blocking */ }
 
+  // Effective minimum order value for this cart (so the app can steer small orders to Express before payment)
+  let minOrderValue = 0;
+  try {
+    if (cartHasCombo) minOrderValue = Number((await require('../models/KoyambeduComboSettings').getGlobal())?.minOrderValue?.value) || 0;
+    else {
+      const om = await require('../models/KoyambeduSettings').getOrderMinimum(); const oc = await KoyambeduSettings.getOffers();
+      minOrderValue = (charges.isSmallOrder && oc.lowWeightMinOrder > 0) ? oc.lowWeightMinOrder : (om?.value ?? 799);
+    }
+  } catch (_) { /* optional */ }
+
   res.json({
     success:       true,
     available:     true,
+    minOrderValue,
     distanceKm:    kmRounded,
     hubName,
     baseDeliveryCharge:     charges.deliveryCharge,
@@ -1141,7 +1152,8 @@ const placeOrder = async (req, res) => {
     if (subtotal < effMin) {
       return res.status(400).json({
         success: false,
-        message: `Minimum order value is ₹${effMin.toLocaleString('en-IN')}${!comboActive && isSmallOrder && offersCfg.lowWeightMinOrder > 0 ? ' for light orders' : ''}. Your cart total is ₹${subtotal.toFixed(0)}.`,
+        message: `Minimum order value is ₹${effMin.toLocaleString('en-IN')}${!comboActive && isSmallOrder && offersCfg.lowWeightMinOrder > 0 ? ' for light orders' : ''}. Your cart total is ₹${subtotal.toFixed(0)}. For smaller orders, please order on Eptomart Express.`,
+        minOrderValue: effMin, shortBy: Math.ceil(effMin - subtotal), suggestExpress: true,
       });
     }
   }

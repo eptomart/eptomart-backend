@@ -144,14 +144,19 @@ test('OW-43 edit product: unknown id → 404', async () => {
   const res = fakeRes(); await owner.updateOwnProduct(req({ params: { productId: 'EP9' }, body: { name: 'New' } }), res);
   assert.equal(res.statusCode, 404);
 });
-test('OW-43b owner cannot edit a Koyambedu-linked item; admin can rename (display name only) and change unit', async () => {
-  const mk = () => ({ _id: 'EPK', name: 'Tomato', unit: 'kg', koyambeduProduct: 'KB1', save: async function () { return this; } });
-  let doc = mk(); ExpressProduct.findById = async () => doc;
-  let res = fakeRes(); await owner.updateOwnProduct(req({ params: { productId: 'EPK' }, body: { unit: 'box' } }), res);
-  assert.equal(res.statusCode, 403);
-  doc = mk(); res = fakeRes();
-  await owner.updateOwnProduct(req({ params: { productId: 'EPK' }, body: { name: 'Naatu Tomato', unit: 'box' }, manager: { store: 'S1', isAdmin: true, name: 'A' } }), res);
-  assert.equal(res.body.success, true); assert.equal(doc.nameOverride, 'Naatu Tomato'); assert.equal(doc.name, 'Tomato'); assert.equal(doc.unit, 'box');
+test('OW-43b editing a Koyambedu-linked item copies it for this store (even for admin); A88 stores are refused', async () => {
+  const KB = require('../../src/models/KoyambeduProduct'); const a88 = require('../../src/services/a88Service');
+  const linkedDoc = { _id: 'EPK', unit: 'kg', koyambeduProduct: 'KB1', plu: 101, ownerStore: null };
+  ExpressProduct.findById = async () => linkedDoc; ExpressStoreProduct.findOne = () => chain({ _id: 'SP1', pluOverride: null });
+  KB.findById = () => ({ populate: () => ({ lean: async () => ({ name: 'Tomato', nameTamil: 'தக்காளி', description: 'd', images: [{ url: 'u1', isPrimary: true }], category: { name: 'Vegetables' } }) }) });
+  let made; ExpressProduct.create = async (d) => { made = { ...d, _id: 'EPN', save: async function () { return this; } }; return made; };
+  ExpressStoreProduct.updateOne = async () => ({}); require('../../src/models/ExpressOnlineListing').updateOne = async () => ({}); require('../../src/models/ExpressCart').updateMany = async () => ({});
+  a88.linkedPartyForStore = async () => null;
+  let res = fakeRes(); await owner.updateOwnProduct(req({ params: { productId: 'EPK' }, body: { unit: 'box', name: 'Naatu Tomato' }, manager: { store: 'S1', isAdmin: true, name: 'A' } }), res);
+  assert.equal(res.body.forked, true); assert.equal(made.koyambeduProduct, undefined); assert.equal(made.ownerStore, 'S1'); assert.equal(made.unit, 'box'); assert.equal(made.name, 'Naatu Tomato'); assert.equal(made.image, 'u1'); assert.equal(linkedDoc.unit, 'kg');
+  a88.linkedPartyForStore = async () => ({ _id: 'P' });
+  res = fakeRes(); await owner.updateOwnProduct(req({ params: { productId: 'EPK' }, body: { unit: 'box' } }), res);
+  assert.equal(res.statusCode, 409);
 });
 test('OW-43c owner editing a shared native product gets a private copy; stock row + listing move to it', async () => {
   const shared = { _id: 'EPS', name: 'Rose', unit: 'piece', ownerStore: null, isActive: true };

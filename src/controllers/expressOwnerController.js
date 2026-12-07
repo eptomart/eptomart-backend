@@ -358,61 +358,68 @@ const createOwnProduct = async (req, res) => {
   }
 };
 
-// Give the store its OWN copy of a shared (company-wide) native product so the owner can rename it or change its unit
-// without touching other stores. The store's stock row, online listing and POS link move to the copy.
+// "Shared" products share only their DETAILS (name, photo, description, category). Price, unit, stock and name edits belong to each
+// store. The first time a store edits a shared product, it gets its own private copy (details copied) and its stock row,
+// online listing, counter code and carts move to the copy — other stores are never affected.
 async function forkSharedProduct(storeId, product) {
   const ExpressOnlineListingM = require('../models/ExpressOnlineListing');
+  let base = { name: product.name, nameTamil: product.nameTamil || '', nameTanglish: product.nameTanglish || '', description: product.description || '',
+    category: product.category || null, image: product.image || null };
+  if (product.koyambeduProduct) {   // Koyambedu-linked: copy the display details from the Koyambedu product
+    const kb = await require('../models/KoyambeduProduct').findById(product.koyambeduProduct).populate({ path: 'category', select: 'name' }).lean();
+    if (kb) {
+      const imgs = kb.images || [];
+      base = { name: kb.name, nameTamil: kb.nameTamil || '', nameTanglish: '', description: kb.description || '',
+        category: kb.category?.name || null, image: imgs.find(i => i.isPrimary)?.url || imgs[0]?.url || null };
+    }
+  }
   const copy = await ExpressProduct.create({
-    name: product.name, nameTamil: product.nameTamil || '', nameTanglish: product.nameTanglish || '', description: product.description || '',
-    unit: product.unit, isWeightBased: product.isWeightBased, category: product.category || null, image: product.image || null,
+    ...base, unit: product.unit, isWeightBased: product.isWeightBased,
     procurementBaseCost: product.procurementBaseCost, gstRate: product.gstRate, hsnCode: product.hsnCode,
     minOrderQty: product.minOrderQty, maxOrderQty: product.maxOrderQty, ownerStore: storeId,
   });
-  await ExpressStoreProduct.updateOne({ store: storeId, product: product._id }, { $set: { product: copy._id } });
+  const sp = await ExpressStoreProduct.findOne({ store: storeId, product: product._id }).select('pluOverride').lean();
+  const $set = { product: copy._id };
+  if (sp && sp.pluOverride == null && product.plu) $set.pluOverride = product.plu;   // keep the counter code the store already used
+  try { await ExpressStoreProduct.updateOne({ store: storeId, product: product._id }, { $set }); }
+  catch (_) { delete $set.pluOverride; await ExpressStoreProduct.updateOne({ store: storeId, product: product._id }, { $set }); }
   await ExpressOnlineListingM.updateOne({ store: storeId, product: product._id }, { $set: { product: copy._id } });
   try { await require('../models/ExpressCart').updateMany({ store: storeId }, { $pull: { items: { product: product._id } } }); } catch (_) { /* carts are disposable */ }
   return copy;
 }
 
-// PATCH /owner/products/:productId
-// • owner's OWN product → edit freely
-// • shared native product → owner's first edit of name/unit makes a store-private copy (other stores unaffected)
-// • Koyambedu-linked item → owner cannot (admin only)
-// • admin (acting as the store) → may edit ANY product directly (a shared product changes for every store using it)
+// PATCH /owner/products/:productId — edit name / unit / details.
+// Every store is independent: the store's own product is edited directly; a shared product (company-wide or Koyambedu-linked)
+// is first copied for this store, so owner AND admin (acting as the store) only ever change THIS store.
 const updateOwnProduct = async (req, res) => {
   try {
     const storeId = String(req.manager.store);
     let product = await ExpressProduct.findById(req.params.productId);
     if (!product) return fail(res, 404, 'Product not found');
     const own = !!product.ownerStore && String(product.ownerStore) === storeId;
-    const isAdmin = !!req.manager.isAdmin;
-    const linked = !!product.koyambeduProduct;
     let forked = false;
-    if (!own && !isAdmin) {
-      if (linked) return fail(res, 403, 'Koyambedu items can only be edited by the Eptomart admin');
+    if (!own) {
       if (product.ownerStore || product.isCombo) return fail(res, 403, 'You can only edit products you created or items in your store');
       const inStore = await ExpressStoreProduct.findOne({ store: storeId, product: product._id }).select('_id').lean();
       if (!inStore) return fail(res, 403, 'Add this item to your store first');
+      if (product.koyambeduProduct && await require('../services/a88Service').linkedPartyForStore(storeId)) {
+        return fail(res, 409, 'This store is connected to A88 — Koyambedu items stay linked to A88, so they cannot be renamed or re-united here');
+      }
       product = await forkSharedProduct(storeId, product); forked = true;
     }
     const b = req.body;
-    const adminLinked = isAdmin && !own && linked;   // admin editing a Koyambedu-linked mirror: name (Express display only) and unit
-    if (b.name != null && String(b.name).trim()) { if (adminLinked) product.nameOverride = String(b.name).trim().slice(0, 120); else product.name = String(b.name).trim().slice(0, 120); }
-    if (!adminLinked) {
-      if (b.nameTamil !== undefined) product.nameTamil = clean(b.nameTamil);
-      if (b.nameTanglish !== undefined) product.nameTanglish = clean(b.nameTanglish);
-      if (b.description != null) product.description = b.description;
-      if (b.category != null) product.category = (await ensureCategory(String(req.manager.store), b.category)) || null;
-      if (b.image != null) product.image = b.image || null;
-    }
+    if (b.name != null && String(b.name).trim()) product.name = String(b.name).trim().slice(0, 120);
+    if (b.nameTamil !== undefined) product.nameTamil = clean(b.nameTamil);
+    if (b.nameTanglish !== undefined) product.nameTanglish = clean(b.nameTanglish);
+    if (b.description != null) product.description = b.description;
+    if (b.category != null) product.category = (await ensureCategory(storeId, b.category)) || null;
+    if (b.image != null) product.image = b.image || null;
     if (b.unit && UNITS.includes(b.unit)) { product.unit = b.unit; product.isWeightBased = isWeightUnit(b.unit); }
-    if (own || forked) {
-      if (b.procurementBaseCost !== undefined && b.procurementBaseCost !== '' && Number(b.procurementBaseCost) >= 0) product.procurementBaseCost = Number(b.procurementBaseCost);
-      if (b.isActive != null) product.isActive = !!b.isActive;
-      const gstBad = validGstFields(b); if (gstBad) return fail(res, 400, gstBad);
-      if (b.gstRate !== undefined) product.gstRate = (b.gstRate === '' || b.gstRate === null) ? null : Number(b.gstRate);
-      if (b.hsnCode !== undefined) product.hsnCode = b.hsnCode ? String(b.hsnCode).trim() : null;
-    }
+    if (b.procurementBaseCost !== undefined && b.procurementBaseCost !== '' && Number(b.procurementBaseCost) >= 0) product.procurementBaseCost = Number(b.procurementBaseCost);
+    if (b.isActive != null) product.isActive = !!b.isActive;
+    const gstBad = validGstFields(b); if (gstBad) return fail(res, 400, gstBad);
+    if (b.gstRate !== undefined) product.gstRate = (b.gstRate === '' || b.gstRate === null) ? null : Number(b.gstRate);
+    if (b.hsnCode !== undefined) product.hsnCode = b.hsnCode ? String(b.hsnCode).trim() : null;
     await product.save();
     try { require('../utils/ttlCache').invalidate(`express:cat:${storeId}`); } catch { /* ignore */ }
     await audit(req, 'owner.update-product', { productId: product._id, forked, name: product.name, unit: product.unit });
@@ -422,7 +429,6 @@ const updateOwnProduct = async (req, res) => {
     fail(res, 500, 'Failed to update product');
   }
 };
-
 
 
 // POST /owner/products/generate-description — AI product description for the owner's New product form / product card.

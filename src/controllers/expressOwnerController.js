@@ -483,7 +483,10 @@ const setShopLayout = async (req, res) => {
 // reviewed), the owner is notified in the Prices tab to review the Express price against it.
 const DAILY_UNIT = { kg: 'kg', g: 'gram', piece: 'piece', bunch: 'bunch', dozen: 'dozen', litre: 'litre', string: 'string', pack: 'pack', leaf: 'leaf', box: 'box', bag: 'bag', crate: 'crate' };
 async function buildPriceReview(storeId) {
-  if (!(await require('../services/expressStoreMode').isAlwaysInStock(storeId))) return { enabled: false, count: 0, items: [] };
+  // The Koyambedu Express store = online-only/always-in-stock store, or a store named/coded Koyambedu
+  let isKoyStore = await require('../services/expressStoreMode').isAlwaysInStock(storeId);
+  if (!isKoyStore) { const st = await ExpressStore.findById(storeId).select('name code').lean(); isKoyStore = /koyambedu/i.test(`${st?.name || ''} ${st?.code || ''}`); }
+  if (!isKoyStore) return { enabled: false, count: 0, items: [] };
   const KoyambeduProduct = require('../models/KoyambeduProduct');
   const sps = await ExpressStoreProduct.find({ store: storeId }).select('product reviewedDailyPrice').lean();
   const prods = await ExpressProduct.find({ _id: { $in: sps.map(s => s.product) }, koyambeduProduct: { $exists: true, $ne: null } }).select('name unit koyambeduProduct').populate({ path: 'koyambeduProduct', select: 'name nameTamil currentPrice priceUpdatedAt unit' }).lean();

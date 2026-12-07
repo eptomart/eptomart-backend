@@ -161,6 +161,8 @@ async function notifyExpressBuyer(order, status) {
 // configured it falls back to free text, which only arrives if the admin has
 // messaged the business number in the last 24h.
 const EXPRESS_ADMIN_WHATSAPP_DEFAULT = '9500050027';
+// Exact pin the customer dropped, as plain coordinates (e.g. "13.082700, 80.270700") — shown/sent instead of a map link
+const pinCoords = (order) => { const a = order?.deliveryAddress || {}; const lat = Number(a.lat), lng = Number(a.lng); return Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng) ? `${lat.toFixed(6)}, ${lng.toFixed(6)}` : null; };
 async function notifyExpressAdminNewOrder(order) {
   try {
     if (order.isDemoOrder) return; // demo-account test orders are not real orders
@@ -168,7 +170,7 @@ async function notifyExpressAdminNewOrder(order) {
     const store = await ExpressStore.findById(order.store).select('name').lean();
     const items = (order.items || []).map(i => `${i.name} x${i.quantity}${i.unit ? ' ' + i.unit : ''}`).join(', ');
     const slot = order.deliverySlot?.label ? ` | Slot: ${order.deliverySlot.label}` : '';
-    const detail = `Store: ${store?.name || '—'} | Customer: ${order.deliveryAddress?.name || '—'} (${order.deliveryAddress?.phone || '—'}) | Total: Rs.${order.pricing?.total} | Items: ${items}${slot}`
+    const detail = `Store: ${store?.name || '—'} | Customer: ${order.deliveryAddress?.name || '—'} (${order.deliveryAddress?.phone || '—'}) | Total: Rs.${order.pricing?.total} | Items: ${items}${slot}${pinCoords(order) ? ` | Pin: ${pinCoords(order)}` : ''}`
       .replace(/[\n\t]+/g, ' ').slice(0, 900);
 
     const tpl = process.env.META_WHATSAPP_STATUS_TEMPLATE;
@@ -208,7 +210,7 @@ async function notifyExpressStoreTeam(order, event) {
     const label = TEAM_LABELS[event] || event;
     const items = (order.items || []).map(i => `${i.name} x${i.quantity}${i.unit ? ' ' + i.unit : ''}`).join(', ');
     const extra = event === 'cancelled' && order.cancelReason ? ` | Reason: ${order.cancelReason}` : '';
-    const detail = `Store: ${store.name} | Customer: ${order.deliveryAddress?.name || '—'} (${order.deliveryAddress?.phone || '—'}) | Total: Rs.${order.pricing?.total} | Items: ${items}${extra}`
+    const detail = `Store: ${store.name} | Customer: ${order.deliveryAddress?.name || '—'} (${order.deliveryAddress?.phone || '—'}) | Total: Rs.${order.pricing?.total} | Items: ${items}${extra}${pinCoords(order) ? ` | Pin: ${pinCoords(order)}` : ''}`
       .replace(/[\n\t]+/g, ' ').slice(0, 900);
     const tpl = process.env.META_WHATSAPP_STATUS_TEMPLATE;
     for (const phone of phones) {

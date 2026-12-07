@@ -478,6 +478,51 @@ const setShopLayout = async (req, res) => {
   } catch (err) { console.error('[expressOwner.setShopLayout]', err); fail(res, 500, 'Failed to save layout'); }
 };
 
+// ── Koyambedu price review (Koyambedu Express store only) ───────────────────────────────────────────────
+// The Koyambedu Express store sells Koyambedu items online-only. Whenever the Koyambedu Daily price of an item changes (or was never
+// reviewed), the owner is notified in the Prices tab to review the Express price against it.
+const DAILY_UNIT = { kg: 'kg', g: 'gram', piece: 'piece', bunch: 'bunch', dozen: 'dozen', litre: 'litre', string: 'string', pack: 'pack', leaf: 'leaf', box: 'box', bag: 'bag', crate: 'crate' };
+async function buildPriceReview(storeId) {
+  if (!(await require('../services/expressStoreMode').isAlwaysInStock(storeId))) return { enabled: false, count: 0, items: [] };
+  const KoyambeduProduct = require('../models/KoyambeduProduct');
+  const sps = await ExpressStoreProduct.find({ store: storeId }).select('product reviewedDailyPrice').lean();
+  const prods = await ExpressProduct.find({ _id: { $in: sps.map(s => s.product) }, koyambeduProduct: { $exists: true, $ne: null } }).select('name unit koyambeduProduct').populate({ path: 'koyambeduProduct', select: 'name nameTamil currentPrice priceUpdatedAt unit' }).lean();
+  const listings = await ExpressOnlineListing.find({ store: storeId, product: { $in: prods.map(p => p._id) } }).select('product price').lean();
+  const lp = Object.fromEntries(listings.map(l => [String(l.product), l.price]));
+  const spBy = Object.fromEntries(sps.map(s => [String(s.product), s]));
+  const items = [];
+  for (const p of prods) {
+    const kb = p.koyambeduProduct; if (!kb || !Number.isFinite(Number(kb.currentPrice))) continue;
+    if (DAILY_UNIT[kb.unit] !== p.unit) continue;          // different selling unit → not comparable
+    const daily = Math.round(Number(kb.currentPrice) * 100) / 100;
+    const express = lp[String(p._id)] ?? null;
+    const reviewed = spBy[String(p._id)]?.reviewedDailyPrice;
+    const changed = reviewed == null ? (express == null || Math.round(express) !== Math.round(daily)) : Math.abs(reviewed - daily) >= 0.01;
+    items.push({ productId: p._id, name: p.name || kb.name, nameTamil: kb.nameTamil || '', unit: p.unit, dailyPrice: daily, expressPrice: express,
+      diff: express == null ? null : Math.round((express - daily) * 100) / 100, pct: express == null || !daily ? null : Math.round(((express - daily) / daily) * 1000) / 10,
+      belowDaily: express != null && express < daily, dailyUpdatedAt: kb.priceUpdatedAt || null, needsReview: changed });
+  }
+  items.sort((a, b) => (b.needsReview - a.needsReview) || String(a.name).localeCompare(String(b.name)));
+  return { enabled: true, count: items.filter(i => i.needsReview).length, items };
+}
+// GET /owner/price-review
+const getPriceReview = async (req, res) => {
+  try { res.json({ success: true, ...(await buildPriceReview(String(req.manager.store))) }); }
+  catch (err) { console.error('[expressOwner.getPriceReview]', err); fail(res, 500, 'Failed to load price review'); }
+};
+// POST /owner/price-review/ack { productIds?: [], all?: true } — "I've reviewed these against Koyambedu Daily" (clears the notification until the Daily price changes again)
+const ackPriceReview = async (req, res) => {
+  try {
+    const storeId = String(req.manager.store);
+    const pr = await buildPriceReview(storeId);
+    if (!pr.enabled) return fail(res, 400, 'Only the Koyambedu Express store has price review');
+    const want = req.body?.all ? null : new Set((req.body?.productIds || []).map(String));
+    let n = 0;
+    for (const i of pr.items) { if (want && !want.has(String(i.productId))) continue; await ExpressStoreProduct.updateOne({ store: storeId, product: i.productId }, { $set: { reviewedDailyPrice: i.dailyPrice } }); n++; }
+    res.json({ success: true, acknowledged: n });
+  } catch (err) { console.error('[expressOwner.ackPriceReview]', err); fail(res, 500, 'Failed to save'); }
+};
+
 // ── Categories ───────────────────────────────────────────────────────────
 // Every store has its OWN categories — nothing is shared between stores. Legacy shared (store: null) categories are
 // copied into each store the first time it opens its list, and after that each copy is edited independently.
@@ -1140,7 +1185,7 @@ const setItemStock = async (req, res) => {
 };
 
 module.exports = {
-  translateName, setCategoryPhoto, setItemStock, setItemPlu, setItemLimits, generateDescription, getShopLayout, setShopLayout, listCategories, createCategory, renameCategory, deleteCategory,
+  getPriceReview, ackPriceReview, translateName, setCategoryPhoto, setItemStock, setItemPlu, setItemLimits, generateDescription, getShopLayout, setShopLayout, listCategories, createCategory, renameCategory, deleteCategory,
   getGst, saveGst,
   getStoreSettings, updateMyDeliverySlots, updateMyDeliveryFee, toggleMyPause, toggleMyOnlineShop,
   adminListApprovals, adminDecideApprovals, adminSetApprovalRequired,

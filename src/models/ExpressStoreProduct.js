@@ -10,6 +10,8 @@ const expressStoreProductSchema = new mongoose.Schema({
   product: { type: mongoose.Schema.Types.ObjectId, ref: 'ExpressProduct', required: true },
   // Only used by always-in-stock stores: the owner/admin has stocked this item out (stays out until turned back on)
   manualOut: { type: Boolean, default: false },
+  // Koyambedu Express store only: the Koyambedu Daily price the owner last reviewed this item against (price-review notifications)
+  reviewedDailyPrice: { type: Number, default: null },
   // Store Manager's ON/OFF toggle for this product at their store (section 11)
   isAvailable: { type: Boolean, default: true },
   // Super-admin approval before an item goes LIVE ONLINE. Rows created before

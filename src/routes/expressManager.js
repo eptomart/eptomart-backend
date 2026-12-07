@@ -71,6 +71,8 @@ router.get   ('/owner/shop-layout',         ...ownerO, owner.getShopLayout);
 router.patch ('/owner/shop-layout',         ...ownerO, owner.setShopLayout);
 router.get   ('/owner/categories',          ...ownerO, owner.listCategories);
 router.post  ('/owner/categories',          ...ownerO, owner.createCategory);
+router.get   ('/owner/price-review',          ...ownerO, owner.getPriceReview);
+router.post  ('/owner/price-review/ack',      ...ownerO, owner.ackPriceReview);
 router.post  ('/owner/categories/photo',    ...ownerO, owner.setCategoryPhoto);
 router.patch ('/owner/categories/:id',      ...ownerO, owner.renameCategory);
 router.delete('/owner/categories/:id',      ...ownerO, owner.deleteCategory);

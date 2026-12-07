@@ -39,6 +39,7 @@ const expressProductSchema = new mongoose.Schema({
   // Free-text, Express-only grouping — intentionally not a ref to
   // KoyambeduCategory, which would reintroduce a Koyambedu dependency.
   category:    { type: String, trim: true, default: null },
+  nameOverride: { type: String, trim: true, default: null },  // Koyambedu-linked items only: Express display name set by admin (Koyambedu name stays untouched)
   nameTamil:    { type: String, trim: true, default: '' },   // optional — Tamil script name (shown in search)
   nameTanglish: { type: String, trim: true, default: '' },   // optional — Tamil written in English letters, e.g. "thakkali"
 

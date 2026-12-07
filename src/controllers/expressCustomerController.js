@@ -433,7 +433,7 @@ const _getOnlineCatalogueUncached = async (req, res) => {
 
     let listings = await ExpressOnlineListing.find({ store: storeId, isEnabled: true, price: { $ne: null } })
       .populate({ path: 'koyambeduProduct', select: 'name nameTamil description images category', populate: { path: 'category', select: 'name' } })
-      .populate({ path: 'product', select: 'unit name nameTamil nameTanglish description image category isCombo isWeightBased minOrderQty maxOrderQty' })
+      .populate({ path: 'product', select: 'unit name nameOverride nameTamil nameTanglish description image category isCombo isWeightBased minOrderQty maxOrderQty' })
       .lean();
 
     const productIds = listings.map(l => l.product?._id).filter(Boolean);
@@ -467,7 +467,7 @@ const _getOnlineCatalogueUncached = async (req, res) => {
           storeProductId: l._id,
           product: {
             _id: l.product._id,
-            name: display?.name,
+            name: (!isNative && l.product?.nameOverride) || display?.name,
             nameTamil: display?.nameTamil || undefined,
             nameTanglish: display?.nameTanglish || undefined,
             description: display?.description,
@@ -580,7 +580,7 @@ const getOnlineCatalogueItem = async (req, res) => {
 
     const listing = await ExpressOnlineListing.findOne({ store: storeId, product: productId, isEnabled: true, price: { $ne: null } })
       .populate({ path: 'koyambeduProduct', select: 'name description images category', populate: { path: 'category', select: 'name' } })
-      .populate({ path: 'product', select: 'unit name description image category isCombo comboContents isWeightBased minOrderQty maxOrderQty' })
+      .populate({ path: 'product', select: 'unit name nameOverride description image category isCombo comboContents isWeightBased minOrderQty maxOrderQty' })
       .lean();
     if (!listing || !listing.product) return fail(res, 404, 'Product not available at this store');
 
@@ -597,7 +597,7 @@ const getOnlineCatalogueItem = async (req, res) => {
       store: { _id: store._id, name: store.name },
       product: {
         _id: listing.product._id,
-        name: display?.name,
+        name: (!isNative && listing.product?.nameOverride) || display?.name,
         description: display?.description,
         category: categoryName,
         unit: listing.product.unit,
@@ -656,7 +656,7 @@ const getCatalogue = async (req, res) => {
           storeProductId: sp._id,
           product: {
             _id: sp.product._id,
-            name: kb.name,
+            name: sp.product.nameOverride || kb.name,
             description: kb.description,
             category: kb.category?.name || null,
             unit: sp.product.unit,
@@ -758,7 +758,7 @@ const addToCart = async (req, res) => {
 
     const config = await getMarginConfig();
     const pricing = computeSellingPrice(storeProduct.product, config, 1);
-    const productName = storeProduct.product.koyambeduProduct?.name || storeProduct.product.name;
+    const productName = storeProduct.product.nameOverride || storeProduct.product.koyambeduProduct?.name || storeProduct.product.name;
 
     let cart = await ExpressCart.findOne({ user: req.user._id });
 

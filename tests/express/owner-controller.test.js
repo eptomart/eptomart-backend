@@ -139,10 +139,31 @@ test('OW-42 create own product: duplicate name within own store rejected', async
   ExpressProduct.findOne = () => chain({ _id: 'dup' }); const res = fakeRes();
   await owner.createOwnProduct(req({ body: { name: 'Pickle', procurementBaseCost: 10 } }), res); assert.equal(res.statusCode, 409); assert.equal(res.body.duplicate, true);
 });
-test('OW-43 edit product: only products created by this owner’s store', async () => {
-  let filter; ExpressProduct.findOne = async (f) => { filter = f; return null; };
+test('OW-43 edit product: unknown id → 404', async () => {
+  ExpressProduct.findById = async () => null;
   const res = fakeRes(); await owner.updateOwnProduct(req({ params: { productId: 'EP9' }, body: { name: 'New' } }), res);
-  assert.equal(res.statusCode, 404); assert.equal(filter.ownerStore, 'S1');
+  assert.equal(res.statusCode, 404);
+});
+test('OW-43b owner cannot edit a Koyambedu-linked item; admin can rename (display name only) and change unit', async () => {
+  const mk = () => ({ _id: 'EPK', name: 'Tomato', unit: 'kg', koyambeduProduct: 'KB1', save: async function () { return this; } });
+  let doc = mk(); ExpressProduct.findById = async () => doc;
+  let res = fakeRes(); await owner.updateOwnProduct(req({ params: { productId: 'EPK' }, body: { unit: 'box' } }), res);
+  assert.equal(res.statusCode, 403);
+  doc = mk(); res = fakeRes();
+  await owner.updateOwnProduct(req({ params: { productId: 'EPK' }, body: { name: 'Naatu Tomato', unit: 'box' }, manager: { store: 'S1', isAdmin: true, name: 'A' } }), res);
+  assert.equal(res.body.success, true); assert.equal(doc.nameOverride, 'Naatu Tomato'); assert.equal(doc.name, 'Tomato'); assert.equal(doc.unit, 'box');
+});
+test('OW-43c owner editing a shared native product gets a private copy; stock row + listing move to it', async () => {
+  const shared = { _id: 'EPS', name: 'Rose', unit: 'piece', ownerStore: null, isActive: true };
+  ExpressProduct.findById = async () => shared;
+  ExpressStoreProduct.findOne = () => chain({ _id: 'SP1' });
+  let moved = []; ExpressStoreProduct.updateOne = async (f, u) => { moved.push(['sp', f, u]); return {}; };
+  require('../../src/models/ExpressOnlineListing').updateOne = async (f, u) => { moved.push(['ol', f, u]); return {}; };
+  require('../../src/models/ExpressCart').updateMany = async () => ({});
+  let made; ExpressProduct.create = async (d) => { made = { ...d, _id: 'EPN', save: async function () { return this; } }; return made; };
+  const res = fakeRes(); await owner.updateOwnProduct(req({ params: { productId: 'EPS' }, body: { unit: 'string' } }), res);
+  assert.equal(res.body.forked, true); assert.equal(made.ownerStore, 'S1'); assert.equal(made.unit, 'string');
+  assert.equal(shared.unit, 'piece'); assert.equal(moved.length, 2); assert.equal(moved[0][2].$set.product, 'EPN');
 });
 
 // ── saveItem: inherit Koyambedu / own product, price, stock, online ──────

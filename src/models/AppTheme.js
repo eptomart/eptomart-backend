@@ -33,7 +33,18 @@ const schema = new mongoose.Schema({
   // Festive mascot that flies across the home screen now and then; tapping it shows the message (e.g. a coupon code)
   mascot:        { type: String, enum: ['none', 'santa'], default: 'none' },
   mascotImage:   { type: String, trim: true, maxlength: 400, default: '' },   // optional custom artwork (transparent PNG/WebP URL) shown instead of the built-in Santa
-  mascotMessage: { type: String, trim: true, maxlength: 120, default: '' },
+  // Santa's gifts: up to 5 flat-off promo codes, generated automatically when the theme is saved/enabled. Tapping Santa hands out one at random.
+  gifts: {
+    type: [{
+      amount:   { type: Number, required: true, min: 1, max: 5000 },    // flat ₹ off
+      minOrder: { type: Number, default: 0, min: 0 },                    // minimum order value
+      code:     { type: String, default: '' },                           // generated, e.g. SANTA-7K3QX
+      couponId: { type: mongoose.Schema.Types.ObjectId, default: null },
+    }],
+    default: [],
+  },
+  giftMaxUses: { type: Number, default: 300, min: 1 },                   // how many times each code can be used overall
+  mascotMessage: { type: String, trim: true, maxlength: 240, default: '' },
 
   // Optional schedule: the theme applies by itself between these dates when autoApply is on.
   autoApply: { type: Boolean, default: false },

@@ -53,3 +53,29 @@ test('TH-06 festive properties (badge, logo emoji, ornament, lights, icon tint, 
   const r = fakeRes(); await c.getActive({}, r);
   assert.equal(r.body.theme.logoEmoji, '🎅'); assert.equal(r.body.theme.ornament, '⭐'); assert.equal(r.body.theme.iconTint, true);
 });
+
+// ── Santa gifts ──
+const Coupon = require('../../src/models/EptoFreshCoupon');
+test('TH-10 gifts: max 5, flat amount validated', async () => {
+  const six = Array.from({ length: 6 }, () => ({ amount: 10 }));
+  let r = fakeRes(); await c.create({ body: { name: 'X', primary: '#d32f2f', accent: '#2e7d32', dark: '#102a43', gifts: six }, user: {} }, r);
+  assert.equal(r.statusCode, 400);
+  r = fakeRes(); await c.create({ body: { name: 'X', primary: '#d32f2f', accent: '#2e7d32', dark: '#102a43', gifts: [{ amount: 0 }] }, user: {} }, r);
+  assert.equal(r.statusCode, 400);
+});
+test('TH-11 santa-gift hands out one live, unexhausted gift; none when theme has no gifts', async () => {
+  clear('theme:');
+  const live = T({ name: 'Xmas', isActive: true, gifts: [{ amount: 50, minOrder: 499, code: 'SANTA-AAAAA', couponId: 'c1' }, { amount: 25, minOrder: 0, code: 'SANTA-BBBBB', couponId: 'c2' }] });
+  Theme.findOne = () => chain(live); Theme.find = () => chain([]);
+  const future = new Date(Date.now() + 864e5);
+  Coupon.find = () => chain([{ _id: 'c1', validTo: future, usedCount: 300, maxUsage: 300 }, { _id: 'c2', validTo: future, usedCount: 1, maxUsage: 300 }]);
+  let r = fakeRes(); await c.santaGift({ ip: '9.9.9.1' }, r);
+  assert.equal(r.body.gift.code, 'SANTA-BBBBB'); assert.match(r.body.gift.label, /Flat ₹25/);   // c1 is exhausted
+  live.gifts = []; r = fakeRes(); await c.santaGift({ ip: '9.9.9.2' }, r);
+  assert.equal(r.body.gift, null);
+});
+test('TH-12 santa-gift is rate limited per IP', async () => {
+  Theme.findOne = () => chain(null); Theme.find = () => chain([]);
+  let r; for (let i = 0; i < 31; i++) { r = fakeRes(); await c.santaGift({ ip: '9.9.9.3' }, r); }
+  assert.equal(r.statusCode, 429);
+});

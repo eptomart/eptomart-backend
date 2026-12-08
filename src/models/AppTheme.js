@@ -32,6 +32,7 @@ const schema = new mongoose.Schema({
 
   // Festive mascot that flies across the home screen now and then; tapping it shows the message (e.g. a coupon code)
   mascot:        { type: String, enum: ['none', 'santa'], default: 'none' },
+  mascotImage:   { type: String, trim: true, maxlength: 400, default: '' },   // optional custom artwork (transparent PNG/WebP URL) shown instead of the built-in Santa
   mascotMessage: { type: String, trim: true, maxlength: 120, default: '' },
 
   // Optional schedule: the theme applies by itself between these dates when autoApply is on.

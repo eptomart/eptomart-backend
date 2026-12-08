@@ -10,7 +10,7 @@ const publicShape = (t) => t && ({
   _id: t._id, name: t.name, emoji: t.emoji, primary: t.primary, accent: t.accent, dark: t.dark, pageBg: t.pageBg || '', secondary: t.secondary || '',
   badge: t.badge || '', logoEmoji: t.logoEmoji || '', ornament: t.ornament || '', lights: !!t.lights, iconTint: !!t.iconTint,
   banner: { enabled: !!t.banner?.enabled && !!t.banner?.text, text: t.banner?.text || '', link: t.banner?.link || '' },
-  effect: t.effect || 'none', effectIntensity: t.effectIntensity || 'low', updatedAt: t.updatedAt,
+  effect: t.effect || 'none', effectIntensity: t.effectIntensity || 'low', mascot: t.mascot || 'none', mascotMessage: t.mascotMessage || '', updatedAt: t.updatedAt,
 });
 
 // Manually selected theme wins; otherwise a scheduled theme whose window contains "now" (latest start wins).
@@ -51,6 +51,8 @@ function clean(b, partial = false) {
   if (b.banner !== undefined) out.banner = { enabled: b.banner?.enabled !== false, text: String(b.banner?.text || '').trim().slice(0, 140), link: String(b.banner?.link || '').trim().slice(0, 300) };
   if (b.effect !== undefined) { if (!EFFECTS.includes(b.effect)) return { error: 'Unknown effect' }; out.effect = b.effect; }
   if (b.effectIntensity !== undefined) out.effectIntensity = b.effectIntensity === 'medium' ? 'medium' : 'low';
+  if (b.mascot !== undefined) out.mascot = ['none', 'santa'].includes(b.mascot) ? b.mascot : 'none';
+  if (b.mascotMessage !== undefined) out.mascotMessage = String(b.mascotMessage || '').trim().slice(0, 120);
   if (b.autoApply !== undefined) out.autoApply = !!b.autoApply;
   for (const k of ['startAt', 'endAt']) if (b[k] !== undefined) { out[k] = b[k] ? new Date(b[k]) : null; if (out[k] && isNaN(out[k])) return { error: `${k} is not a valid date` }; }
   if (!partial && !out.name) return { error: 'Give the theme a name' };

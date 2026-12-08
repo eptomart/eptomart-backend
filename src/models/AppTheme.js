@@ -30,6 +30,10 @@ const schema = new mongoose.Schema({
   effect:          { type: String, enum: ['none', 'snow', 'confetti', 'sparkle', 'lanterns', 'hearts', 'flowers'], default: 'none' },
   effectIntensity: { type: String, enum: ['low', 'medium'], default: 'low' },
 
+  // Festive mascot that flies across the home screen now and then; tapping it shows the message (e.g. a coupon code)
+  mascot:        { type: String, enum: ['none', 'santa'], default: 'none' },
+  mascotMessage: { type: String, trim: true, maxlength: 120, default: '' },
+
   // Optional schedule: the theme applies by itself between these dates when autoApply is on.
   autoApply: { type: Boolean, default: false },
   startAt:   { type: Date, default: null },

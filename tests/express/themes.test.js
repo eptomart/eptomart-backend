@@ -63,19 +63,39 @@ test('TH-10 gifts: max 5, flat amount validated', async () => {
   r = fakeRes(); await c.create({ body: { name: 'X', primary: '#d32f2f', accent: '#2e7d32', dark: '#102a43', gifts: [{ amount: 0 }] }, user: {} }, r);
   assert.equal(r.statusCode, 400);
 });
-test('TH-11 santa-gift hands out one live, unexhausted gift; none when theme has no gifts', async () => {
+test('TH-11 santa-gift: personal single-use coupon per logged-in user; same one on re-tap; none when no gifts', async () => {
   clear('theme:');
-  const live = T({ name: 'Xmas', isActive: true, gifts: [{ amount: 50, minOrder: 499, code: 'SANTA-AAAAA', couponId: 'c1' }, { amount: 25, minOrder: 0, code: 'SANTA-BBBBB', couponId: 'c2' }] });
+  const live = T({ name: 'Xmas', isActive: true, gifts: [{ amount: 50, minOrder: 499 }] });
   Theme.findOne = () => chain(live); Theme.find = () => chain([]);
-  const future = new Date(Date.now() + 864e5);
-  Coupon.find = () => chain([{ _id: 'c1', validTo: future, usedCount: 300, maxUsage: 300 }, { _id: 'c2', validTo: future, usedCount: 1, maxUsage: 300 }]);
-  let r = fakeRes(); await c.santaGift({ ip: '9.9.9.1' }, r);
-  assert.equal(r.body.gift.code, 'SANTA-BBBBB'); assert.match(r.body.gift.label, /Flat ₹25/);   // c1 is exhausted
-  live.gifts = []; r = fakeRes(); await c.santaGift({ ip: '9.9.9.2' }, r);
+  const made = []; let existing = null;
+  Coupon.findOne = () => chain(existing); Coupon.create = async (d) => { const x = { ...d, _id: 'c' + made.length, usedCount: 0 }; made.push(x); return x; };
+  let r = fakeRes(); await c.santaGift({ ip: '9.9.9.1', user: { _id: 'U1' } }, r);
+  assert.match(r.body.gift.code, /^SANTA-/); assert.equal(r.body.gift.personal, true);
+  assert.equal(made[0].assignedUser, 'U1'); assert.equal(made[0].maxUsage, 1);
+  assert.ok(made[0].validTo - Date.now() <= 3 * 3600_000 + 1000);          // one session
+  existing = { ...made[0], isActive: true };                                 // tap again → same coupon, none minted
+  r = fakeRes(); await c.santaGift({ ip: '9.9.9.1', user: { _id: 'U1' } }, r);
+  assert.equal(r.body.gift.code, made[0].code); assert.equal(made.length, 1);
+  existing = { ...made[0], isActive: true, usedCount: 1 };                   // already redeemed → no second gift
+  r = fakeRes(); await c.santaGift({ ip: '9.9.9.1', user: { _id: 'U1' } }, r);
+  assert.equal(r.body.gift, null); assert.equal(r.body.already, 'used');
+  live.gifts = []; existing = null; r = fakeRes(); await c.santaGift({ ip: '9.9.9.2' }, r);
   assert.equal(r.body.gift, null);
+});
+test('TH-11b logged-out visitor: unbound single-use code, max 3 per IP per hour', async () => {
+  clear('theme:');
+  Theme.findOne = () => chain(T({ name: 'Xmas', isActive: true, gifts: [{ amount: 25, minOrder: 0 }] })); Theme.find = () => chain([]);
+  Coupon.create = async (d) => ({ ...d, _id: 'x', usedCount: 0 });
+  let r; const codes = [];
+  for (let i = 0; i < 4; i++) { r = fakeRes(); await c.santaGift({ ip: '8.8.8.8' }, r); codes.push(r.body.gift); }
+  assert.ok(codes[0] && !codes[0].personal); assert.equal(codes[3], null);
 });
 test('TH-12 santa-gift is rate limited per IP', async () => {
   Theme.findOne = () => chain(null); Theme.find = () => chain([]);
   let r; for (let i = 0; i < 31; i++) { r = fakeRes(); await c.santaGift({ ip: '9.9.9.3' }, r); }
   assert.equal(r.statusCode, 429);
+});
+test('TH-13 forUser: personal coupons only match their owner', () => {
+  const { forUser } = require('../../src/utils/couponUser');
+  assert.equal(forUser(null), null); assert.deepEqual(forUser('U1'), { $in: [null, 'U1'] });
 });

@@ -5,6 +5,7 @@ const User             = require('../models/User');
 const Invoice          = require('../models/Invoice');
 const Cart             = require('../models/Cart');
 const EptoFreshCoupon  = require('../models/EptoFreshCoupon');
+const { forUser } = require('../utils/couponUser');
 const { sendOrderConfirmation, sendSellerNewOrderEmail } = require('../utils/sendEmail');
 const { notifyUser, notifications } = require('../utils/pushNotification');
 const { sendOrderPlacedWhatsApp, sendAdminNewOrderAlert, sendSellerNewOrderWhatsApp } = require('../utils/sendWhatsApp');
@@ -295,6 +296,7 @@ const placeOrder = async (req, res) => {
       requestStatus: { $in: ['admin_created', 'approved'] },
       validFrom:     { $lte: new Date() },
       validTo:       { $gte: new Date() },
+      assignedUser:  forUser(req.user?._id),
     });
     // Main marketplace: allow 'all' or 'main' platform coupons
     const mainMarketplatformOk = !coupon || !coupon.platformRestriction || ['all', 'main'].includes(coupon.platformRestriction);

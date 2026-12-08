@@ -43,6 +43,10 @@ const eptoFreshCouponSchema = new Schema({
   assignedSellerId:   { type: String, default: null },
   assignedSellerName: { type: String, default: null }, // human-readable, for admin display
 
+  // Personal coupon (e.g. Santa's gift): only this user may redeem it. Null = anyone with the code.
+  assignedUser: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+  source:       { type: String, default: '' },   // e.g. 'santa'
+
   createdBy:    { type: Schema.Types.ObjectId, ref: 'User' },
 
   // Seller promo request fields

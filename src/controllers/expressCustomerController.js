@@ -18,6 +18,7 @@ const ExpressOnlineListing = require('../models/ExpressOnlineListing');
 const ExpressBanner       = require('../models/ExpressBanner');
 const ExpressHoldWaitlist = require('../models/ExpressHoldWaitlist');
 const EptoFreshCoupon     = require('../models/EptoFreshCoupon');
+const { forUser } = require('../utils/couponUser');
 const { computeSellingPrice, toKgEquivalent, distanceKm, computeDeliveryFee, computeDistanceSurcharge, computeDeliveryEta, roundRupee } = require('../services/expressPricingService');
 const { sendTemplateWhatsApp, sendMetaWhatsApp } = require('../utils/sendWhatsApp');
 
@@ -38,6 +39,7 @@ const applyCoupon = async (couponCode, subtotal, userId) => {
     requestStatus: { $in: ['admin_created', 'approved'] },
     validFrom: { $lte: new Date() },
     validTo:   { $gte: new Date() },
+    assignedUser: forUser(userId),
   });
   const platformOk = !coupon || !coupon.platformRestriction || ['all', 'express'].includes(coupon.platformRestriction);
   if (!coupon || !platformOk || coupon.usedCount >= coupon.maxUsage || subtotal < coupon.minOrderValue) {

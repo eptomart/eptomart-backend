@@ -55,6 +55,7 @@ const applyCoupon = async (couponCode, subtotal) => {
     requestStatus: { $in: ['admin_created', 'approved'] },
     validFrom: { $lte: new Date() },
     validTo:   { $gte: new Date() },
+    assignedUser: null,   // personal (Santa) coupons aren't redeemable on fruit baskets
   });
   const platformOk = !coupon || !coupon.platformRestriction || ['all', 'fruitbasket'].includes(coupon.platformRestriction);
   if (!coupon || !platformOk || coupon.usedCount >= coupon.maxUsage || subtotal < coupon.minOrderValue) {

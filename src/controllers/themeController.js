@@ -10,7 +10,7 @@ const publicShape = (t) => t && ({
   _id: t._id, name: t.name, emoji: t.emoji, primary: t.primary, accent: t.accent, dark: t.dark, pageBg: t.pageBg || '', secondary: t.secondary || '',
   badge: t.badge || '', logoEmoji: t.logoEmoji || '', ornament: t.ornament || '', lights: !!t.lights, iconTint: !!t.iconTint,
   banner: { enabled: !!t.banner?.enabled && !!t.banner?.text, text: t.banner?.text || '', link: t.banner?.link || '' },
-  effect: t.effect || 'none', effectIntensity: t.effectIntensity || 'low', giftCount: (t.gifts || []).filter(g => g.code).length, mascot: t.mascot || 'none', mascotImage: t.mascotImage || '', mascotMessage: t.mascotMessage || '', updatedAt: t.updatedAt,
+  effect: t.effect || 'none', effectIntensity: t.effectIntensity || 'low', giftCount: (t.gifts || []).length, mascot: t.mascot || 'none', mascotImage: t.mascotImage || '', mascotMessage: t.mascotMessage || '', updatedAt: t.updatedAt,
 });
 
 // Manually selected theme wins; otherwise a scheduled theme whose window contains "now" (latest start wins).
@@ -61,7 +61,7 @@ function clean(b, partial = false) {
       const amount = Math.round(Number(g?.amount)), minOrder = Math.round(Number(g?.minOrder) || 0);
       if (!Number.isFinite(amount) || amount < 1 || amount > 5000) return { error: 'Each gift needs a flat amount between ₹1 and ₹5000' };
       if (minOrder < 0 || minOrder > 100000) return { error: 'Minimum order must be between ₹0 and ₹1,00,000' };
-      out.gifts.push({ amount, minOrder, code: String(g?.code || ''), couponId: g?.couponId || null });
+      out.gifts.push({ amount, minOrder });
     }
   }
   if (b.giftMaxUses !== undefined) out.giftMaxUses = Math.min(100000, Math.max(1, Math.round(Number(b.giftMaxUses)) || 300));
@@ -74,56 +74,53 @@ function clean(b, partial = false) {
   return { out };
 }
 
-// ── Santa's gift coupons ─────────────────────────────────────────────────────
+// ── Santa's gifts: a fresh, single-use coupon is minted per visitor on tap ───────────────
 const EptoFreshCoupon = require('../models/EptoFreshCoupon');
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const randomCode = () => 'SANTA-' + Array.from({ length: 5 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
+const randomCode = () => 'SANTA-' + Array.from({ length: 6 }, () => CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)]).join('');
 const giftLabel = (g) => `Flat ₹${g.amount} off on your next order${g.minOrder ? ` (orders above ₹${g.minOrder})` : ''}`;
+const GIFT_TTL_MS = 3 * 3600_000;   // a gift lasts one shopping session (3 hours)
+const shape = (cp, g) => ({ code: cp.code, label: giftLabel(g || { amount: cp.discountValue, minOrder: cp.minOrderValue }), amount: cp.discountValue, minOrder: cp.minOrderValue || 0, validTo: cp.validTo, personal: !!cp.assignedUser });
 
-// Make sure every gift of this theme has a live coupon with a random code; keep existing codes when the offer is unchanged.
-async function ensureGiftCodes(theme) {
-  const now = new Date();
-  const validFrom = theme.startAt && theme.startAt < now ? theme.startAt : now;
-  const validTo = theme.endAt && theme.endAt > now ? theme.endAt : new Date(now.getTime() + 30 * 86400000);
-  for (const g of theme.gifts || []) {
-    let cp = g.couponId ? await EptoFreshCoupon.findById(g.couponId) : null;
-    if (cp && (cp.discountValue !== g.amount || (cp.minOrderValue || 0) !== (g.minOrder || 0))) { cp.isActive = false; await cp.save(); cp = null; g.code = ''; }   // offer changed → new code
-    if (!cp) {
-      for (let tries = 0; tries < 6 && !cp; tries++) {
-        try {
-          cp = await EptoFreshCoupon.create({ code: randomCode(), description: giftLabel(g), discountType: 'flat', discountValue: g.amount, minOrderValue: g.minOrder || 0,
-            maxUsage: theme.giftMaxUses || 300, maxPerUser: 1, validFrom, validTo, isActive: true, platformRestriction: 'all', requestStatus: 'admin_created' });
-        } catch (e) { if (e.code !== 11000) throw e; }
-      }
-      if (!cp) continue;
-      g.code = cp.code; g.couponId = cp._id;
-    } else { cp.isActive = true; cp.validFrom = validFrom; cp.validTo = validTo; cp.maxUsage = theme.giftMaxUses || cp.maxUsage; await cp.save(); }
-  }
-  theme.markModified('gifts'); await theme.save();
-  return theme;
-}
-async function setGiftCouponsActive(theme, on) {
-  const ids = (theme?.gifts || []).map(g => g.couponId).filter(Boolean);
-  if (ids.length) await EptoFreshCoupon.updateMany({ _id: { $in: ids } }, { $set: { isActive: on } });
-}
+// Switching the theme off kills every unused Santa gift
+async function endSantaGifts() { await EptoFreshCoupon.updateMany({ source: /^santa:/, isActive: true }, { $set: { isActive: false } }); }
 
-// POST /api/theme/santa-gift (public) — Santa hands the visitor one of the live theme's gifts at random
-const _giftHits = new Map();
+// POST /api/theme/santa-gift (public, optional login)
+//  • logged in  → a personal coupon only that account can redeem; one per user per theme (tapping again returns the same one)
+//  • logged out → a single-use code valid for 3 hours (it can only be redeemed after logging in at checkout)
+const _giftHits = new Map(); const _anonHits = new Map();
+const _recent = (m, k, win) => { const now = Date.now(); const h = (m.get(k) || []).filter(t => now - t < win); m.set(k, h); return h; };
 exports.santaGift = async (req, res) => {
   try {
-    const ip = req.ip || 'x'; const now = Date.now();
-    const hits = (_giftHits.get(ip) || []).filter(t => now - t < 3600_000);
+    const ip = req.ip || 'x'; const hits = _recent(_giftHits, ip, 3600_000);
     if (hits.length >= 30) return res.status(429).json({ success: false, message: 'Santa needs a little rest — try again later' });
-    hits.push(now); _giftHits.set(ip, hits);
+    hits.push(Date.now());
     const live = await resolveLive();
-    const gifts = (live?.gifts || []).filter(g => g.code && g.couponId);
-    if (!gifts.length) return res.json({ success: true, gift: null });
-    const cps = await EptoFreshCoupon.find({ _id: { $in: gifts.map(g => g.couponId) }, isActive: true, validTo: { $gte: new Date() } }).lean();
-    const usable = gifts.filter(g => { const cp = cps.find(c => String(c._id) === String(g.couponId)); return cp && (cp.usedCount || 0) < (cp.maxUsage || 1e9); });
-    if (!usable.length) return res.json({ success: true, gift: null });
-    const g = usable[Math.floor(Math.random() * usable.length)];
-    const cp = cps.find(c => String(c._id) === String(g.couponId));
-    res.json({ success: true, gift: { code: g.code, label: giftLabel(g), amount: g.amount, minOrder: g.minOrder || 0, validTo: cp.validTo } });
+    const offers = (live?.gifts || []).filter(g => g.amount > 0);
+    if (!offers.length) return res.json({ success: true, gift: null });
+    const tag = `santa:${live._id}`; const now = new Date(); const uid = req.user?._id || null;
+
+    if (uid) {   // same user, same theme → the gift they already have (or none if they've used it)
+      const mine = await EptoFreshCoupon.findOne({ source: tag, assignedUser: uid }).sort({ createdAt: -1 }).lean();
+      if (mine) {
+        if (mine.isActive && mine.validTo >= now && (mine.usedCount || 0) < (mine.maxUsage || 1)) return res.json({ success: true, gift: shape(mine) });
+        return res.json({ success: true, gift: null, already: mine.usedCount > 0 ? 'used' : 'expired' });
+      }
+    } else {
+      const anon = _recent(_anonHits, ip, 3600_000);
+      if (anon.length >= 3) return res.json({ success: true, gift: null });
+      anon.push(Date.now());
+    }
+    const g = offers[Math.floor(Math.random() * offers.length)];
+    const validTo = new Date(Math.min(now.getTime() + GIFT_TTL_MS, live.endAt && new Date(live.endAt) > now ? new Date(live.endAt).getTime() : Infinity));
+    let cp = null;
+    for (let tries = 0; tries < 6 && !cp; tries++) {
+      try {
+        cp = await EptoFreshCoupon.create({ code: randomCode(), description: giftLabel(g), discountType: 'flat', discountValue: g.amount, minOrderValue: g.minOrder || 0,
+          maxUsage: 1, maxPerUser: 1, validFrom: now, validTo, isActive: true, platformRestriction: 'all', requestStatus: 'admin_created', source: tag, assignedUser: uid });
+      } catch (e) { if (e.code !== 11000) throw e; }
+    }
+    res.json({ success: true, gift: cp ? shape(cp, g) : null });
   } catch (e) { console.error('[theme.santaGift]', e.message); res.json({ success: true, gift: null }); }
 };
 
@@ -132,7 +129,6 @@ exports.create = async (req, res) => {
     const { out, error } = clean(req.body || {});
     if (error) return bad(res, error);
     let t = await AppTheme.create({ ...out, createdBy: req.user?.name || 'Admin' });
-    if (t.gifts?.length) t = await ensureGiftCodes(t);
     clear('theme:active');
     res.status(201).json({ success: true, theme: t });
   } catch (e) { console.error('[theme.create]', e.message); res.status(500).json({ success: false, message: 'Failed to create theme' }); }
@@ -142,13 +138,8 @@ exports.update = async (req, res) => {
   try {
     const { out, error } = clean(req.body || {}, true);
     if (error) return bad(res, error);
-    if (out.gifts) {   // keep the generated code/coupon of unchanged offers (matched by position)
-      const prev = await AppTheme.findById(req.params.id).select('gifts').lean();
-      out.gifts = out.gifts.map((g, i) => { const o = prev?.gifts?.[i]; return o && o.amount === g.amount && (o.minOrder || 0) === g.minOrder ? { ...g, code: o.code, couponId: o.couponId } : { ...g, code: '', couponId: null }; });
-    }
     let t = await AppTheme.findByIdAndUpdate(req.params.id, { $set: out }, { new: true });
     if (!t) return res.status(404).json({ success: false, message: 'Theme not found' });
-    if (t.gifts?.length) t = await ensureGiftCodes(t);
     clear('theme:active');
     res.json({ success: true, theme: t });
   } catch (e) { console.error('[theme.update]', e.message); res.status(500).json({ success: false, message: 'Failed to update theme' }); }
@@ -158,6 +149,7 @@ exports.remove = async (req, res) => {
   try {
     const t = await AppTheme.findByIdAndDelete(req.params.id);
     if (!t) return res.status(404).json({ success: false, message: 'Theme not found' });
+    await EptoFreshCoupon.updateMany({ source: `santa:${t._id}`, isActive: true }, { $set: { isActive: false } });
     clear('theme:active');
     res.json({ success: true });
   } catch (e) { res.status(500).json({ success: false, message: 'Failed to delete theme' }); }
@@ -170,7 +162,6 @@ exports.activate = async (req, res) => {
     if (!t) return res.status(404).json({ success: false, message: 'Theme not found' });
     await AppTheme.updateMany({ _id: { $ne: t._id }, isActive: true }, { $set: { isActive: false } });
     t.isActive = true; await t.save();
-    if (t.gifts?.length) await ensureGiftCodes(t);   // generate / refresh Santa's gift codes when the theme goes live
     clear('theme:active');
     res.json({ success: true, theme: t });
   } catch (e) { console.error('[theme.activate]', e.message); res.status(500).json({ success: false, message: 'Failed to activate theme' }); }
@@ -179,7 +170,7 @@ exports.activate = async (req, res) => {
 // POST /deactivate — back to the normal Eptomart look (scheduled themes can still apply by date)
 exports.deactivate = async (req, res) => {
   try {
-    for (const t of await AppTheme.find({ isActive: true })) await setGiftCouponsActive(t, false);   // gift codes stop working when the theme is switched off
+    await endSantaGifts();   // unused Santa gifts stop working when the theme is switched off
     await AppTheme.updateMany({ isActive: true }, { $set: { isActive: false } });
     clear('theme:active');
     res.json({ success: true });

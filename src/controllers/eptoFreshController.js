@@ -11,6 +11,7 @@ const EptoFreshReview  = require('../models/EptoFreshReview');
 const EptoFreshWallet  = require('../models/EptoFreshWallet');
 const EptoFreshPayout  = require('../models/EptoFreshPayout');
 const EptoFreshCoupon         = require('../models/EptoFreshCoupon');
+const { forUser } = require('../utils/couponUser');
 const EptoFreshDeliveryConfig = require('../models/EptoFreshDeliveryConfig');
 const Razorpay         = require('razorpay');
 const crypto           = require('crypto');
@@ -267,6 +268,7 @@ exports.placeOrder = async (req, res) => {
       isActive: true,
       validFrom: { $lte: new Date() },
       validTo:   { $gte: new Date() },
+      assignedUser: forUser(req.user?._id),
       minOrderValue: { $lte: subtotal },
     });
     if (coupon) {
@@ -610,6 +612,7 @@ exports.validateCoupon = async (req, res) => {
   const coupon = await EptoFreshCoupon.findOne({
     code: code.toUpperCase(), isActive: true,
     validFrom: { $lte: new Date() }, validTo: { $gte: new Date() },
+    assignedUser: forUser(req.user?._id),
   });
   if (!coupon) return res.status(404).json({ success: false, message: 'Invalid or expired coupon' });
   if (orderAmount < coupon.minOrderValue) {

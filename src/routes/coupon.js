@@ -8,6 +8,7 @@ const router  = express.Router();
 const { protect, optionalAuth } = require('../middleware/auth');
 const { protectAdmin }          = require('../middleware/adminAuth');
 const EptoFreshCoupon  = require('../models/EptoFreshCoupon');
+const { forUser } = require('../utils/couponUser');
 const KoyambeduSeller  = require('../models/KoyambeduSeller');
 const Farmer           = require('../models/Farmer');
 const EptoFreshSeller  = require('../models/EptoFreshSeller');
@@ -30,6 +31,7 @@ router.post('/validate', optionalAuth, async (req, res) => {
       requestStatus: { $in: ['admin_created', 'approved'] },
       validFrom:     { $lte: new Date() },
       validTo:       { $gte: new Date() },
+      assignedUser:  forUser(req.user?._id),
     });
 
     if (!coupon) {

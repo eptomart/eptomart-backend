@@ -40,6 +40,7 @@ const feeWaiverFor = async (userId) => {
 };
 const User                  = require('../models/User');
 const EptoFreshCoupon       = require('../models/EptoFreshCoupon');
+const { forUser } = require('../utils/couponUser');
 const Product                = require('../models/Product');
 const { rankByFuzzy }        = require('../utils/fuzzySearch');
 const { fetchCandidates: fetchSearchCandidates, MAIN_FILTER, mainLink, toResult } = require('./searchController');
@@ -1204,6 +1205,7 @@ const placeOrder = async (req, res) => {
       requestStatus: { $in: ['admin_created', 'approved'] },
       validFrom:     { $lte: new Date() },
       validTo:       { $gte: new Date() },
+      assignedUser:  forUser(req.user?._id),
     });
     // Koyambedu: allow 'all' or 'koyambedu' platform coupons
     const koyPlatformOk = !coupon || !coupon.platformRestriction || ['all', 'koyambedu'].includes(coupon.platformRestriction);

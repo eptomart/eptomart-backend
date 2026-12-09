@@ -19,7 +19,7 @@ const ExpressBanner       = require('../models/ExpressBanner');
 const ExpressHoldWaitlist = require('../models/ExpressHoldWaitlist');
 const EptoFreshCoupon     = require('../models/EptoFreshCoupon');
 const { forUser } = require('../utils/couponUser');
-const { computeSellingPrice, toKgEquivalent, distanceKm, computeDeliveryFee, computeDistanceSurcharge, computeDeliveryEta, roundRupee } = require('../services/expressPricingService');
+const { computeSellingPrice, toKgEquivalent, distanceKm, computeDeliveryFee, computeDistanceSurcharge, computeDeliveryEta, slotAlreadyStarted, roundRupee } = require('../services/expressPricingService');
 const { sendTemplateWhatsApp, sendMetaWhatsApp } = require('../utils/sendWhatsApp');
 
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
@@ -1079,6 +1079,11 @@ const createRazorpayOrder = async (req, res) => {
   try {
     const { deliveryAddress, notes, deliverySlot, couponCode } = req.body;
     const priced = await priceCart(req.user._id, deliveryAddress, couponCode);
+    // A same-day window that has already started can't be promised — the customer must pick another slot / Quick Delivery
+    if (deliverySlot) {
+      const st = await ExpressStore.findById(priced.cart.store).select('deliverySlots').lean();
+      if (slotAlreadyStarted(deliverySlot, st)) return fail(res, 409, 'That delivery slot has already started — please pick Quick Delivery or a later slot.');
+    }
 
     const isDemo = !!req.user.isDemoAccount;
     // Wallet part (never for demo accounts). Remainder goes through Razorpay.

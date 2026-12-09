@@ -166,7 +166,22 @@ function computeDeliveryEta(distanceKmValue, marginConfig, store) {
   return (match || sorted[sorted.length - 1]).etaMinutes;
 }
 
+/**
+ * True when a same-day delivery window the customer picked has already started in IST (we're inside it
+ * or past it), so it can no longer be promised. Quick Delivery / tomorrow / unknown labels → false.
+ */
+function slotAlreadyStarted(deliverySlot, store, now = new Date()) {
+  if (!deliverySlot?.label || deliverySlot.isNextDay || deliverySlot.isQuick || /^quick/i.test(deliverySlot.label)) return false;
+  const w = (store?.deliverySlots?.windows || []).find(x => x.label === deliverySlot.label);
+  if (!w) return false;
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+    .formatToParts(now).map(x => [x.type, x.value]));
+  if (deliverySlot.date && deliverySlot.date !== `${p.year}-${p.month}-${p.day}`) return false;   // not today's slot
+  return Number(p.hour) + Number(p.minute) / 60 >= w.startHour;
+}
+
 module.exports = {
+  slotAlreadyStarted,
   computeLogisticsCostPerKg,
   toKgEquivalent,
   computeSellingPrice,

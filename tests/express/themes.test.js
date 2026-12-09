@@ -76,6 +76,11 @@ test('TH-11 santa-gift: personal single-use coupon per logged-in user; same one 
   existing = { ...made[0], isActive: true };                                 // tap again → same coupon, none minted
   r = fakeRes(); await c.santaGift({ ip: '9.9.9.1', user: { _id: 'U1' } }, r);
   assert.equal(r.body.gift.code, made[0].code); assert.equal(made.length, 1);
+  existing = { ...made[0], isActive: true, validTo: new Date(Date.now() - 1000) };   // expired unused → Santa asks first
+  r = fakeRes(); await c.santaGift({ ip: '9.9.9.1', user: { _id: 'U1' } }, r);
+  assert.equal(r.body.gift, null); assert.equal(r.body.already, 'expired'); assert.equal(made.length, 1);
+  r = fakeRes(); await c.santaGift({ ip: '9.9.9.1', user: { _id: 'U1' }, body: { renew: true } }, r);   // customer said yes
+  assert.ok(r.body.gift); assert.equal(made.length, 2);
   existing = { ...made[0], isActive: true, usedCount: 1 };                   // already redeemed → no second gift
   r = fakeRes(); await c.santaGift({ ip: '9.9.9.1', user: { _id: 'U1' } }, r);
   assert.equal(r.body.gift, null); assert.equal(r.body.already, 'used');

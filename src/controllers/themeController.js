@@ -104,7 +104,8 @@ exports.santaGift = async (req, res) => {
       const mine = await EptoFreshCoupon.findOne({ source: tag, assignedUser: uid }).sort({ createdAt: -1 }).lean();
       if (mine) {
         if (mine.isActive && mine.validTo >= now && (mine.usedCount || 0) < (mine.maxUsage || 1)) return res.json({ success: true, gift: shape(mine) });
-        return res.json({ success: true, gift: null, already: mine.usedCount > 0 ? 'used' : 'expired' });
+        if (mine.usedCount > 0) return res.json({ success: true, gift: null, already: 'used' });
+        if (!req.body?.renew) return res.json({ success: true, gift: null, already: 'expired' });   // Santa asks first; the app re-calls with renew:true
       }
     } else {
       const anon = _recent(_anonHits, ip, 3600_000);

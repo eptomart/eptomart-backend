@@ -315,10 +315,12 @@ const findNearestStore = async (req, res) => {
     const withDistance = activeStores.map(s => ({
       store: s,
       distanceKm: distanceKm({ lat: Number(lat), lng: Number(lng) }, s.location),
+      rangeKm: s.deliveryFeeConfig?.maxDeliveryDistanceKm ?? config.maxDeliveryDistanceKm ?? 12,   // each store's own delivery range
     })).sort((a, b) => a.distanceKm - b.distanceKm);
 
-    const nearest = withDistance[0];
-    const maxKm = config.maxDeliveryDistanceKm || 12;
+    // nearest store that actually delivers to this customer (inside ITS range); else report the nearest overall
+    const nearest = withDistance.find(w => w.distanceKm <= w.rangeKm) || withDistance[0];
+    const maxKm = nearest.rangeKm;
 
     if (nearest.distanceKm > maxKm) {
       return res.json({
@@ -336,7 +338,7 @@ const findNearestStore = async (req, res) => {
       withinRange: true,
       store: { _id: nearest.store._id, name: nearest.store.name, code: nearest.store.code, location: nearest.store.location, deliverySlots: nearest.store.deliverySlots },
       distanceKm: nearest.distanceKm,
-      estimatedDeliveryMinutes: computeDeliveryEta(nearest.distanceKm, config),
+      estimatedDeliveryMinutes: computeDeliveryEta(nearest.distanceKm, config, nearest.store),
     });
   } catch (err) {
     console.error('[express.findNearestStore]', err);
@@ -360,7 +362,7 @@ const listActiveStores = async (req, res) => {
     }
 
     const activeStores = await ExpressStore.find({ isActive: true, isArchived: false, onlineShopEnabled: true })
-      .select('name code address city location isPaused pauseMessage deliverySlots')
+      .select('name code address city location isPaused pauseMessage deliverySlots deliveryFeeConfig')
       .lean();
 
     let stores = activeStores.map(s => {
@@ -369,7 +371,8 @@ const listActiveStores = async (req, res) => {
         _id: s._id, name: s.name, code: s.code, address: s.address, city: s.city,
         isPaused: !!s.isPaused, pauseMessage: s.pauseMessage || null,
         distanceKm: dKm,
-        estimatedDeliveryMinutes: dKm != null ? computeDeliveryEta(dKm, config) : null,
+        estimatedDeliveryMinutes: dKm != null ? computeDeliveryEta(dKm, config, s) : null,
+        maxDeliveryDistanceKm: s.deliveryFeeConfig?.maxDeliveryDistanceKm ?? config.maxDeliveryDistanceKm ?? 12,
         deliverySlots: s.deliverySlots,
       };
     });
@@ -401,11 +404,11 @@ const getStoreEta = async (req, res) => {
     const { storeId } = req.params;
     const { lat, lng } = req.query;
     if (lat == null || lng == null) return fail(res, 400, 'lat and lng are required');
-    const store = await ExpressStore.findOne({ _id: storeId, isActive: true, isArchived: false }).select('location').lean();
+    const store = await ExpressStore.findOne({ _id: storeId, isActive: true, isArchived: false }).select('location deliveryFeeConfig').lean();
     if (!store) return fail(res, 404, 'Store not found');
     const config = await getMarginConfig();
     const dKm = distanceKm({ lat: Number(lat), lng: Number(lng) }, store.location);
-    res.json({ success: true, distanceKm: dKm, estimatedDeliveryMinutes: computeDeliveryEta(dKm, config) });
+    res.json({ success: true, distanceKm: dKm, estimatedDeliveryMinutes: computeDeliveryEta(dKm, config, store) });
   } catch (err) {
     console.error('[express.getStoreEta]', err);
     fail(res, 500, 'Failed to compute delivery estimate');
@@ -1004,7 +1007,7 @@ async function priceCart(userId, deliveryAddress, couponCode) {
     cart, items, subtotal: roundedSubtotal, deliveryFee, platformFee, total, totalWeightKg,
     itemsProcurementCost: Math.round(itemsProcurementCost * 100) / 100,
     largeOrderWarning: totalWeightKg > threshold, distanceKm: distKm,
-    estimatedDeliveryMinutes: computeDeliveryEta(distKm, config),
+    estimatedDeliveryMinutes: computeDeliveryEta(distKm, config, store),
     minOrderForFreeDelivery: feeConfig.minOrderForFreeDelivery, deliveryFeeBelowMinimum: feeConfig.deliveryFeeBelowMinimum,
     // Breakdown so the frontend can show the customer exactly why the fee
     // is what it is (e.g. "₹18 delivery fee: 1 km beyond your free 5 km

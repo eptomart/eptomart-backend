@@ -217,7 +217,7 @@ const updateDeliveryFeeConfig = async (req, res) => {
     const { storeId } = req.params;
     const {
       minOrderForFreeDelivery, deliveryFeeBelowMinimum,
-      maxDeliveryDistanceKm, freeDeliveryDistanceKm, distanceStepKm, distanceChargePerStep,
+      maxDeliveryDistanceKm, freeDeliveryDistanceKm, distanceStepKm, distanceChargePerStep, deliveryTimeTiers,
     } = req.body || {};
 
     const store = await ExpressStore.findById(storeId);
@@ -259,6 +259,18 @@ const updateDeliveryFeeConfig = async (req, res) => {
       const v = Number(distanceChargePerStep);
       if (!Number.isFinite(v) || v < 0) return fail(res, 400, 'distanceChargePerStep must be a non-negative number');
       store.deliveryFeeConfig.distanceChargePerStep = v;
+    }
+    // This store's own delivery-time tiers — [] clears them (falls back to the platform default)
+    if (deliveryTimeTiers !== undefined) {
+      if (!Array.isArray(deliveryTimeTiers) || deliveryTimeTiers.length > 8) return fail(res, 400, 'deliveryTimeTiers must be a list of up to 8 rows');
+      const cleaned = [];
+      for (const t of deliveryTimeTiers) {
+        const km = Number(t?.maxDistanceKm), mins = Math.round(Number(t?.etaMinutes));
+        if (!Number.isFinite(km) || km <= 0 || !Number.isFinite(mins) || mins < 1 || mins > 600) return fail(res, 400, 'Each delivery-time row needs a distance above 0 km and minutes between 1 and 600');
+        cleaned.push({ maxDistanceKm: km, etaMinutes: mins });
+      }
+      cleaned.sort((x, y) => x.maxDistanceKm - y.maxDistanceKm);
+      store.deliveryFeeConfig.deliveryTimeTiers = cleaned;
     }
     await store.save();
 

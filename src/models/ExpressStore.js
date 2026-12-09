@@ -141,6 +141,12 @@ const expressStoreSchema = new mongoose.Schema({
     freeDeliveryDistanceKm: { type: Number, default: 5, min: 0 },
     distanceStepKm: { type: Number, default: 2, min: 0.1 },
     distanceChargePerStep: { type: Number, default: 0, min: 0 },
+    // This store's own delivery-TIME tiers ("within X km → Y minutes"). Empty = use the platform
+    // default tiers from ExpressMarginConfig. Set by the store owner or admin.
+    deliveryTimeTiers: {
+      type: [{ _id: false, maxDistanceKm: { type: Number, required: true, min: 0 }, etaMinutes: { type: Number, required: true, min: 1 } }],
+      default: [],
+    },
   },
   // Who last flipped isActive, and when — for the audit trail (section 22)
   lastStatusChange: {

@@ -156,8 +156,10 @@ function computeDistanceSurcharge(distanceKmValue, feeConfig) {
  * falls back to the largest tier's etaMinutes rather than returning null.
  * Returns null only if no tiers are configured at all.
  */
-function computeDeliveryEta(distanceKmValue, marginConfig) {
-  const tiers = Array.isArray(marginConfig?.deliveryTimeTiers) ? marginConfig.deliveryTimeTiers : [];
+function computeDeliveryEta(distanceKmValue, marginConfig, store) {
+  // A store's own tiers (set by its owner/admin) win over the platform defaults
+  const own = store?.deliveryFeeConfig?.deliveryTimeTiers;
+  const tiers = Array.isArray(own) && own.length ? own : (Array.isArray(marginConfig?.deliveryTimeTiers) ? marginConfig.deliveryTimeTiers : []);
   if (!tiers.length) return null;
   const sorted = [...tiers].sort((a, b) => a.maxDistanceKm - b.maxDistanceKm);
   const match = sorted.find(t => distanceKmValue <= t.maxDistanceKm);

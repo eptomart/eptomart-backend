@@ -35,6 +35,9 @@ router.post('/validate', optionalAuth, async (req, res) => {
     });
 
     if (!coupon) {
+      // A personal gift (e.g. Santa's) tried by the wrong / logged-out customer deserves a clearer message than "invalid"
+      const personal = await EptoFreshCoupon.findOne({ code: code.toUpperCase().trim(), isActive: true, assignedUser: { $ne: null }, validTo: { $gte: new Date() } }).select('_id').lean();
+      if (personal) return res.status(403).json({ success: false, message: req.user ? 'This gift code belongs to another account.' : 'Please log in to use your gift code.' });
       return res.status(404).json({ success: false, message: 'Invalid or expired coupon code' });
     }
     if (coupon.usedCount >= coupon.maxUsage) {

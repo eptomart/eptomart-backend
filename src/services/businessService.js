@@ -6,7 +6,7 @@ const normPhone = (p) => String(p || '').replace(/\D/g, '').slice(-10);
 
 async function getConfig() {
   let c = await BusinessConfig.findOne({ key: 'default' }).lean();
-  if (!c) c = { enabled: false, bannerTitle: 'Registered business? Get special offers', bannerText: 'Special prices and pay-on-delivery for hotels, caterers, retailers & institutions.' };
+  if (!c) c = { enabled: false, bannerTitle: 'Registered business? Get special offers', bannerText: 'Special prices and pay-on-delivery for hotels, caterers, retailers & institutions.', bannerStyle: 'hero' };
   return c;
 }
 

@@ -10,7 +10,7 @@ const tooMany = (ip) => { const now = Date.now(); const h = (hits.get(ip) || [])
 // ── public ───────────────────────────────────────────────────────────────
 exports.publicConfig = async (req, res) => {
   const c = await svc.getConfig();
-  res.json({ success: true, enabled: !!c.enabled, bannerTitle: c.bannerTitle, bannerText: c.bannerText });
+  res.json({ success: true, enabled: !!c.enabled, bannerTitle: c.bannerTitle, bannerText: c.bannerText, bannerStyle: c.bannerStyle || 'hero' });
 };
 
 exports.submitEnquiry = async (req, res) => {
@@ -56,6 +56,7 @@ exports.adminGetConfig = async (req, res) => res.json({ success: true, config: a
 exports.adminSetConfig = async (req, res) => {
   const b = req.body || {}; const set = { updatedBy: req.user?.name || 'Admin' };
   if (b.enabled !== undefined) set.enabled = !!b.enabled;
+  if (['strip', 'hero', 'tile', 'carousel', 'floating'].includes(b.bannerStyle)) set.bannerStyle = b.bannerStyle;
   if (b.bannerTitle !== undefined) set.bannerTitle = String(b.bannerTitle).trim().slice(0, 80);
   if (b.bannerText !== undefined) set.bannerText = String(b.bannerText).trim().slice(0, 160);
   const c = await BusinessConfig.findOneAndUpdate({ key: 'default' }, { $set: set }, { upsert: true, new: true, setDefaultsOnInsert: true });

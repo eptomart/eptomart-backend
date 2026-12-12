@@ -8,6 +8,8 @@ const configSchema = new Schema({
   enabled:    { type: Boolean, default: false },      // MASTER SWITCH — off = banner, form, POD and discounts all disabled
   bannerTitle:{ type: String, default: 'Registered business? Get special offers', trim: true, maxlength: 80 },
   bannerText: { type: String, default: 'Special prices and pay-on-delivery for hotels, caterers, retailers & institutions.', trim: true, maxlength: 160 },
+  // How the banner looks on the home screens — chosen by the admin
+  bannerStyle:{ type: String, enum: ['strip', 'hero', 'tile', 'carousel', 'floating'], default: 'hero' },
   updatedBy:  { type: String, default: '' },
 }, { timestamps: true });
 

@@ -320,7 +320,8 @@ const koyambeduOrderSchema = new Schema({
     platformFee:         { type: Number, default: 15 },
     packingLogisticsFee: { type: Number, default: 0 },
     serviceFee:          { type: Number, default: 0 },  // legacy
-    discount:            { type: Number, default: 0 },
+    discount:            { type: Number, default: 0 },   // coupon + business discount
+    businessDiscount:    { type: Number, default: 0 },   // the registered-business part of `discount` (info only)
     couponCode:          String,
     walletAdjustment:    { type: Number, default: 0 }, // wallet credits applied at checkout (positive = saves, negative = debt)
     total:               { type: Number, default: 0 },

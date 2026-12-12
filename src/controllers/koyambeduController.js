@@ -1223,6 +1223,12 @@ const placeOrder = async (req, res) => {
     }
   }
 
+  // ── 7b-2. Registered-business special discount (only when the master switch is on AND the buyer is on the admin's list) ──
+  const bizSvc = require('../services/businessService');
+  const bizCustomer = a88Store ? null : await bizSvc.resolveForUser(req.user);
+  const businessDiscount = bizSvc.computeDiscount(bizCustomer, subtotal, couponDiscount);
+  couponDiscount = parseFloat((couponDiscount + businessDiscount).toFixed(2));   // flows through totals/invoice as part of the order discount
+
   // ── 7c. Wallet balance adjustment (Feature 5 — Next Order Recovery) ───────
   // Positive wallet → apply as discount (capped at order total, never negative).
   // Negative wallet → recover debt (add to total).
@@ -1249,6 +1255,13 @@ const placeOrder = async (req, res) => {
   // to use the undiscounted fee here, so the charged total ignored the discount.
   const baseTotal = parseFloat((subtotal + deliveryCharge + finalPlatformFee + packingCharge - couponDiscount).toFixed(2));
   const total = parseFloat((baseTotal - walletAdjustment).toFixed(2));
+
+  // Pay on delivery is ONLY for customers the admin enabled it for (master switch on). Everyone else keeps paying online.
+  if (paymentMethod === 'cod' && !bizSvc.podAllowed(bizCustomer, total)) {
+    return res.status(403).json({ success: false, message: bizCustomer?.payOnDelivery
+      ? `Pay on delivery is available up to ₹${bizCustomer.podMaxOrderValue} per order — please pay online for this one.`
+      : 'Pay on delivery is not available for your account. Please pay online.' });
+  }
 
   // ── 8. Save order ─────────────────────────────────────────
   // Validate deliveryDate: must be today or future, not more than 2 days ahead
@@ -1294,6 +1307,7 @@ const placeOrder = async (req, res) => {
     platformFee: finalPlatformFee,
     packingLogisticsFee: packingCharge,
     discount:       couponDiscount,
+    businessDiscount: businessDiscount || undefined,
     couponCode:     appliedCoupon?.code || undefined,
     walletAdjustment, // positive = customer saved, negative = debt recovered
     total,
@@ -1317,7 +1331,7 @@ const placeOrder = async (req, res) => {
   // Description label used in timeline event
   const orderPlacedDesc = isWalletFull
     ? 'Order placed by customer (Wallet — full payment)'
-    : a88Store ? `Order placed for A88 store "${a88Store.name}" (billed to store, no online payment)` : 'Order placed by customer (COD)';
+    : a88Store ? `Order placed for A88 store "${a88Store.name}" (billed to store, no online payment)` : 'Order placed by customer (Pay on delivery — registered business)';
 
   const order = new KoyambeduOrder({
     buyer:        req.user._id,

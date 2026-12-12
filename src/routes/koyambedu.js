@@ -469,4 +469,21 @@ router.patch ('/admin/whatsapp/messages/:id/read',  protectSuperAdmin, waCtrl.ma
 router.post  ('/admin/whatsapp/messages/:id/reply', protectSuperAdmin, waCtrl.replyToMessage);
 router.patch ('/admin/whatsapp/messages/read-all',  protectSuperAdmin, waCtrl.markAllRead);
 
+// ══════════════════════════════════════════════
+// REGISTERED BUSINESS PROGRAMME (master switch, enquiries, special discount + pay on delivery)
+// ══════════════════════════════════════════════
+const bizCtrl = require('../controllers/koyambeduBusinessController');
+router.get  ('/business/config',                  bizCtrl.publicConfig);
+router.post ('/business/enquiry',    optionalAuth, bizCtrl.submitEnquiry);
+router.get  ('/business/me',         protect,      bizCtrl.myProfile);
+router.get  ('/admin/business/config',            protectAdmin, bizCtrl.adminGetConfig);
+router.put  ('/admin/business/config',            protectSuperAdmin, bizCtrl.adminSetConfig);
+router.get  ('/admin/business/leads',             protectAdmin, bizCtrl.adminLeads);
+router.patch('/admin/business/leads/:id',         protectAdmin, bizCtrl.adminUpdateLead);
+router.get  ('/admin/business/customers',         protectAdmin, bizCtrl.adminCustomers);
+router.post ('/admin/business/customers',         protectAdmin, bizCtrl.adminAddCustomer);
+router.patch('/admin/business/customers/:id',     protectAdmin, bizCtrl.adminUpdateCustomer);
+router.delete('/admin/business/customers/:id',    protectAdmin, bizCtrl.adminRemoveCustomer);
+router.patch('/admin/business/orders/:orderId/cod-collected', protectAdmin, bizCtrl.adminMarkCodCollected);
+
 module.exports = router;

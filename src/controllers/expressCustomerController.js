@@ -445,7 +445,7 @@ const _getOnlineCatalogueUncached = async (req, res) => {
 
     const productIds = listings.map(l => l.product?._id).filter(Boolean);
     const storeProducts = await ExpressStoreProduct.find({ store: storeId, product: { $in: productIds } })
-      .select('product stockQty manualOut approval minQtyOverride maxQtyOverride').lean();
+      .select('product subStore stockQty manualOut approval minQtyOverride maxQtyOverride').lean();
     await require('../services/expressStoreMode').applyStock(storeId, storeProducts);
     const limitsByProduct = Object.fromEntries(storeProducts.map(sp => [String(sp.product), sp]));
     // Hide anything still awaiting (or denied) super-admin approval.
@@ -472,6 +472,7 @@ const _getOnlineCatalogueUncached = async (req, res) => {
         const categoryName = isNative ? (display?.category || null) : (display?.category?.name || null);
         return {
           storeProductId: l._id,
+          subStore: limitsByProduct[String(l.product._id)]?.subStore ? String(limitsByProduct[String(l.product._id)].subStore) : null,
           product: {
             _id: l.product._id,
             name: (!isNative && l.product?.nameOverride) || display?.name,
@@ -499,6 +500,18 @@ const _getOnlineCatalogueUncached = async (req, res) => {
       })
       .filter(it => it.product.name); // drop anything that somehow has no display name
 
+    // Sub-stores (additive): only when the admin switched them on for this store. Products sitting in a hidden / inactive
+    // sub-store are held back; everything else is delivered exactly as before. Disabled stores get no extra data at all.
+    let subStores = { enabled: false, items: [] };
+    try {
+      if (store.subStores?.enabled) {
+        const subSvc = require('./expressSubStoreController');
+        subStores = await subSvc.publicShape(store, catalogue.map(it => it.subStore));
+        const visible = new Set(subStores.items.map(i => i._id));
+        for (let i = catalogue.length - 1; i >= 0; i--) if (catalogue[i].subStore && !visible.has(catalogue[i].subStore)) catalogue.splice(i, 1);
+      } else { for (const it of catalogue) delete it.subStore; }
+    } catch (e) { console.error('[express.subStores]', e.message); }
+
     const config = await getMarginConfig();
     const feeConfig = resolveDeliveryFeeConfig(store, config);
     res.json({
@@ -525,6 +538,7 @@ const _getOnlineCatalogueUncached = async (req, res) => {
         distanceChargePerStep: feeConfig.distanceChargePerStep,
       },
       catalogue,
+      subStores,
     });
   } catch (err) {
     console.error('[express.getOnlineCatalogue]', err);
@@ -950,6 +964,9 @@ async function priceCart(userId, deliveryAddress, couponCode) {
   if (!(await require('../services/expressStoreMode').applyStock(cart.store, storeProducts))) for (const sp of storeProducts) sp.stockQty += a88CoBoost.get(String(sp.product?._id)) || 0;
   const byProductId = new Map(storeProducts.map(sp => [String(sp.product?._id), sp]));
 
+  const subNames = new Map();
+  { const sids = [...new Set(storeProducts.map(sp => sp.subStore).filter(Boolean).map(String))];
+    if (sids.length) (await require('../models/ExpressSubStore').find({ _id: { $in: sids } }).select('name').lean()).forEach(d => subNames.set(String(d._id), d.name)); }
   const items = [];
   let subtotal = 0;
   let totalWeightKg = 0;
@@ -977,6 +994,7 @@ async function priceCart(userId, deliveryAddress, couponCode) {
       // linked Koyambedu product at add-to-cart time) — sp.product itself
       // no longer carries a name field, see ExpressProduct.js.
       product: sp.product._id, name: line.name, unit: sp.product.unit,
+      ...(sp.subStore && subNames.has(String(sp.subStore)) ? { subStore: sp.subStore, subStoreName: subNames.get(String(sp.subStore)) } : {}),
       unitPrice, quantity: line.quantity, lineTotal,
     });
   }
@@ -1109,6 +1127,7 @@ const createRazorpayOrder = async (req, res) => {
 
     const order = await ExpressOrder.create({
       orderId,
+      subStoreIds: [...new Set(priced.items.map(i => i.subStore && String(i.subStore)).filter(Boolean))],
       buyer: req.user._id,
       store: priced.cart.store,
       items: priced.items,
@@ -1491,6 +1510,7 @@ const getInvoice = async (req, res) => {
 };
 
 module.exports = {
+  clearCatalogueCache,
   getInvoice,
   getMyWallet, setRefundPreference, requestRefundToSource,
   trackVisit,

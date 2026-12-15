@@ -59,6 +59,13 @@ router.post ('/orders/:orderId/decline-items',   ...ops, ctrl.declineOrderItems)
 router.get  ('/owner-access',               protect, owner.ownerAccess);
 router.get  ('/owner/overview',             ...money, owner.overview);
 router.get  ('/owner/catalog',              ...ownerO, owner.listCatalog);
+// Sub-stores assigned to this store by the admin (owner can only ever touch their own store's)
+const subCtrl = require('../controllers/expressSubStoreController');
+router.get  ('/owner/sub-stores',           ...ownerO, subCtrl.ownerGet);
+router.get  ('/owner/sub-stores/products',  ...ownerO, subCtrl.ownerProducts);
+router.get  ('/owner/sub-stores/report',    ...ownerO, subCtrl.ownerReport);
+router.patch('/owner/sub-stores/products',  ...ownerO, subCtrl.ownerAssignProducts);
+router.patch('/owner/sub-stores/:id/banner', ...ownerO, subCtrl.ownerBanner);
 router.post ('/owner/items',                ...ownerO, owner.saveItem);
 router.post ('/owner/products',             ...ownerO, owner.createOwnProduct);
 router.post ('/owner/upload-image',         ...ownerO, imageUpload, owner.uploadImage);

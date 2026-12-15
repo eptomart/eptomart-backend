@@ -15,6 +15,19 @@ const ownerCtrl = require('../controllers/expressOwnerController');
 const { protectAdmin } = require('../middleware/adminAuth');
 const { uploadExpressBanner } = require('../config/cloudinary');
 
+// Sub-stores (Super Admin): definitions, per-store assignment/layout/permissions, product assignment, report
+const subCtrl = require('../controllers/expressSubStoreController');
+router.get   ('/sub-stores',                         protectAdmin, subCtrl.listDefs);
+router.post  ('/sub-stores',                         protectAdmin, subCtrl.createDef);
+router.get   ('/sub-stores/report',                  protectAdmin, subCtrl.adminReport);
+router.put   ('/sub-stores/:id',                     protectAdmin, subCtrl.updateDef);
+router.delete('/sub-stores/:id',                     protectAdmin, subCtrl.deleteDef);
+router.get   ('/stores/:storeId/sub-stores',         protectAdmin, subCtrl.getStoreConfig);
+router.get   ('/stores/:storeId/sub-stores/products', protectAdmin, subCtrl.adminProducts);
+router.post  ('/sub-stores/upload-image',            protectAdmin, (req, res, next) => require('../config/cloudinary').uploadExpressProduct.single('image')(req, res, (e) => e ? res.status(400).json({ success: false, message: 'Image upload failed (JPG, PNG or WebP, up to 5 MB)' }) : next()), ownerCtrl.uploadImage);
+router.put   ('/stores/:storeId/sub-stores',         protectAdmin, subCtrl.setStoreConfig);
+router.patch ('/stores/:storeId/sub-stores/products', protectAdmin, subCtrl.adminAssignProducts);
+
 // Stores
 router.get   ('/stores',                    protectAdmin, ctrl.listStores);
 router.post  ('/stores',                    protectAdmin, ctrl.createStore);

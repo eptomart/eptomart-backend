@@ -54,6 +54,9 @@ function buildOrderFilter(q = {}, opts = {}) {
     and.push({ $or: [{ 'deliveryAddress.addressLine': rx }, { 'deliveryAddress.city': rx }, { 'deliveryAddress.pincode': rx }] });
   }
   if (q.pincode && /^\d{6}$/.test(String(q.pincode).trim())) filter['deliveryAddress.pincode'] = String(q.pincode).trim();
+  // Sub-store filter: an id, or 'main' for orders with no sub-store lines
+  if (q.subStore === 'main') and.push({ $or: [{ subStoreIds: { $exists: false } }, { subStoreIds: { $size: 0 } }] });
+  else if (q.subStore && /^[a-f\d]{24}$/i.test(String(q.subStore))) filter.subStoreIds = new mongoose.Types.ObjectId(String(q.subStore));
   if (and.length) filter.$and = and;
   return filter;
 }

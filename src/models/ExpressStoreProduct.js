@@ -8,6 +8,8 @@ const mongoose = require('mongoose');
 const expressStoreProductSchema = new mongoose.Schema({
   store: { type: mongoose.Schema.Types.ObjectId, ref: 'ExpressStore', required: true },
   product: { type: mongoose.Schema.Types.ObjectId, ref: 'ExpressProduct', required: true },
+  // Sub-store this product sits in at THIS store (ExpressSubStore). null = the main shop, as before.
+  subStore: { type: mongoose.Schema.Types.ObjectId, ref: 'ExpressSubStore', default: null, index: true },
   // Only used by always-in-stock stores: the owner/admin has stocked this item out (stays out until turned back on)
   manualOut: { type: Boolean, default: false },
   // Koyambedu Express store only: the Koyambedu Daily price the owner last reviewed this item against (price-review notifications)

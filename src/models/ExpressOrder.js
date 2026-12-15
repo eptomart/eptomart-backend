@@ -13,10 +13,15 @@ const expressOrderSchema = new Schema({
   buyer: { type: Schema.Types.ObjectId, ref: 'User', required: true },
   store: { type: Schema.Types.ObjectId, ref: 'ExpressStore', required: true },
 
+  // Every sub-store the order touches (a mixed cart stays ONE order/payment/delivery; lines carry their sub-store)
+  subStoreIds: { type: [{ type: Schema.Types.ObjectId, ref: 'ExpressSubStore' }], default: undefined, index: true },
+
   items: [{
     product:   { type: Schema.Types.ObjectId, ref: 'ExpressProduct', required: true },
     name:      String,
     unit:      String,
+    subStore:     { type: Schema.Types.ObjectId, ref: 'ExpressSubStore', default: null },   // snapshot at order time
+    subStoreName: { type: String, default: null },
     unitPrice: Number,
     quantity:  Number,
     lineTotal: Number,

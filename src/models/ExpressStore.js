@@ -148,6 +148,27 @@ const expressStoreSchema = new mongoose.Schema({
       default: [],
     },
   },
+  // Multi-category SUB-STORES inside this store (Proteins, Flowers, Fruits & Vegetables…). Off by default, so every
+  // existing store behaves exactly as before. Definitions live in ExpressSubStore; this is the per-store switch,
+  // layout and the list of sub-stores this store may use (with its own order / banner overrides).
+  subStores: {
+    enabled: { type: Boolean, default: false },
+    layout: { type: String, enum: ['cards', 'banners', 'grid'], default: 'cards' },
+    ownerCanEditBanner:   { type: Boolean, default: false },   // owner may change the banner/thumbnail of their sub-stores
+    ownerCanMoveProducts: { type: Boolean, default: true },    // owner may move products between sub-stores
+    assignments: {
+      type: [{
+        _id: false,
+        subStore:  { type: mongoose.Schema.Types.ObjectId, ref: 'ExpressSubStore', required: true },
+        isVisible: { type: Boolean, default: true },           // false = hidden from customers at this store
+        featured:  { type: Boolean, default: false },
+        sortOrder: { type: Number, default: 0 },
+        banner:    { type: String, default: '' },              // store-specific banner (overrides the definition's)
+        thumbnail: { type: String, default: '' },
+      }],
+      default: [],
+    },
+  },
   // Who last flipped isActive, and when — for the audit trail (section 22)
   lastStatusChange: {
     by: { type: String, default: null },        // 'admin' | 'store_manager'

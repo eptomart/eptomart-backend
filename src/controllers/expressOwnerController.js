@@ -61,7 +61,7 @@ const listCatalog = async (req, res) => {
     const out = await callAdmin(admin.adminListOnlineCatalog, { params: { storeId } });
     if (!out.body?.success) { console.error('[expressOwner.listCatalog] admin catalogue failed:', out.status, out.body?.message); return send(res, out); }
 
-    const sps = await ExpressStoreProduct.find({ store: storeId }).select('product isAvailable manualOut stockQty priceOverride pluOverride approval costPrice marginMode marginValue autoRefillTo minQtyOverride maxQtyOverride').lean();
+    const sps = await ExpressStoreProduct.find({ store: storeId }).select('product subStore isAvailable manualOut stockQty priceOverride pluOverride approval costPrice marginMode marginValue autoRefillTo minQtyOverride maxQtyOverride').lean();
     const sysQty = Object.fromEntries((await ExpressProduct.find({ _id: { $in: sps.map(x => x.product) } }).select('minOrderQty maxOrderQty').lean()).map(x => [String(x._id), x]));
     const sysPlu = Object.fromEntries((await ExpressProduct.find({ _id: { $in: sps.map(x => x.product) } }).select('plu').lean()).map(x => [String(x._id), x.plu ?? null]));
     const spByProduct = Object.fromEntries(sps.map((s) => [String(s.product), s]));
@@ -88,6 +88,7 @@ const listCatalog = async (req, res) => {
         autoRefillTo: sp?.autoRefillTo ?? null,
         a88: linked ? { linked: true, available: snap?.available || 0, landing: snap?.landing ?? null, provisional: !!snap?.provisional, notStocked: !it.koyambeduProductId } : { linked: false },
         inStore: !!sp,
+        subStore: sp?.subStore ? String(sp.subStore) : null,
         isAvailable: sp ? sp.isAvailable : false,
         sellingPrice: sp?.priceOverride ?? null,
         plu: sp ? (sp.pluOverride ?? sysPlu[String(sp.product)] ?? null) : null,
@@ -160,6 +161,16 @@ const saveItem = async (req, res) => {
     if (given(req.body.marginValue)) set.marginValue = Number(req.body.marginValue);
     if (req.body.autoRefillTo !== undefined) set.autoRefillTo = given(req.body.autoRefillTo) ? Number(req.body.autoRefillTo) : 0;
     if (isAvailable !== undefined) set.isAvailable = !!isAvailable;
+    // Optional sub-store for this item (only a sub-store the admin assigned to this store; moving an item that is
+    // already in another sub-store needs the admin's "owner can move products" permission)
+    if (req.body.subStoreId !== undefined) {
+      const st = await ExpressStore.findById(storeId).select('subStores').lean();
+      const want = req.body.subStoreId || null;
+      if (want && (!st?.subStores?.enabled || !(st.subStores.assignments || []).some(a => String(a.subStore) === String(want)))) return fail(res, 403, 'That sub-store is not available for your store');
+      const cur = await ExpressStoreProduct.findOne({ store: storeId, product: product._id }).select('subStore').lean();
+      if (cur && String(cur.subStore || '') !== String(want || '') && cur.subStore && st?.subStores?.ownerCanMoveProducts === false) return fail(res, 403, 'Moving products between sub-stores is managed by the admin');
+      set.subStore = want;
+    }
     // New items start as 'pending' super-admin approval (kill-switch: Settings →
     // productApprovalRequired). Existing rows keep whatever status they have.
     const cfg = await ExpressMarginConfig.findOne({ key: 'default' }).select('productApprovalRequired').lean();

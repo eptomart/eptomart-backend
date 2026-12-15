@@ -454,7 +454,9 @@ const addAddress = async (req, res) => {
   const user = await User.findById(req.user._id);
   const { label, fullName, phone, addressLine1, addressLine2, city, state, pincode, isDefault } = req.body;
 
-  if (!addressLine1 || !city || !pincode) {
+  // A map-pinned address (lat/lng present) only needs the address line — city / pincode are filled in when the map knows them
+  const pinned = req.body.lat != null && req.body.lng != null;
+  if (!addressLine1 || (!pinned && (!city || !pincode))) {
     return res.status(400).json({ success: false, message: 'addressLine1, city and pincode are required' });
   }
   if (phone && !/^[6-9]\d{9}$/.test(phone)) {
@@ -464,7 +466,7 @@ const addAddress = async (req, res) => {
   // Prevent duplicate entries (same street + pincode)
   const duplicate = user.addresses.find(
     a => a.addressLine1?.trim().toLowerCase() === addressLine1?.trim().toLowerCase()
-      && a.pincode === pincode
+      && (a.pincode || '') === (pincode || '')
   );
   if (duplicate) {
     return res.json({ success: true, addresses: user.addresses, duplicate: true });

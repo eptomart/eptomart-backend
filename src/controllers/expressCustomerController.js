@@ -131,7 +131,7 @@ const EXPRESS_STATUS_MESSAGES = {
   preparing:         ['Being Prepared 📦',        (o) => `Order #${o.orderId} is being picked and packed at the store.`],
   packed:            ['Packed & Ready 🛍️',       (o) => `Order #${o.orderId} is packed and will leave for delivery shortly.`],
   out_for_delivery:  ['On the Way 🚚',            (o) => `Order #${o.orderId} is out for delivery${o.rider?.name ? ` with ${o.rider.name}${o.rider.phone ? ` (${o.rider.phone})` : ''}` : ''}.`],
-  delivered:         ['Delivered! 🎉',            (o) => `Order #${o.orderId} has been delivered. Thank you for shopping with Eptomart Express!`],
+  delivered:         ['Delivered! 🎉',            (o) => `Order #${o.orderId} has been delivered. Thank you for shopping with Eptomart Express! Please rate your order in the app.`],
   cancelled:         ['Order Cancelled ❌',       (o) => `Order #${o.orderId} was cancelled.${o.cancelReason ? ` Reason: ${o.cancelReason}` : ''}`],
 };
 // Items awaiting / denied super-admin approval are not live for customers.
@@ -1096,6 +1096,11 @@ const trackVisit = async (req, res) => {
 const createRazorpayOrder = async (req, res) => {
   try {
     const { deliveryAddress, notes, deliverySlot, couponCode } = req.body;
+    const SUBS = ['similar', 'call', 'remove'];
+    const substitutionPref = SUBS.includes(req.body.substitutionPref) ? req.body.substitutionPref : 'call';
+    const subMap = (req.body.substitutions && typeof req.body.substitutions === 'object') ? req.body.substitutions : {};
+    const INSTR = ['leave_at_door', 'call_before', 'no_bell', 'hand_to_me', 'security'];
+    const deliveryInstructions = (Array.isArray(req.body.deliveryInstructions) ? req.body.deliveryInstructions : []).filter(x => INSTR.includes(x));
     const priced = await priceCart(req.user._id, deliveryAddress, couponCode);
     // A same-day window that has already started can't be promised — the customer must pick another slot / Quick Delivery
     if (deliverySlot) {
@@ -1130,12 +1135,13 @@ const createRazorpayOrder = async (req, res) => {
       subStoreIds: [...new Set(priced.items.map(i => i.subStore && String(i.subStore)).filter(Boolean))],
       buyer: req.user._id,
       store: priced.cart.store,
-      items: priced.items,
+      items: priced.items.map(i => ({ ...i, substitution: SUBS.includes(subMap[String(i.product)]) ? subMap[String(i.product)] : null })),
+      substitutionPref, deliveryInstructions, deliveryNote: String(req.body.deliveryNote || '').slice(0, 200),
       deliveryAddress: {
         name: deliveryAddress.name, phone: deliveryAddress.phone,
         addressLine: deliveryAddress.addressLine, city: deliveryAddress.city || '',
         pincode: deliveryAddress.pincode || '',
-        lat: deliveryAddress.lat, lng: deliveryAddress.lng,
+        lat: deliveryAddress.lat, lng: deliveryAddress.lng, landmark: String(deliveryAddress.landmark || '').slice(0, 120),
       },
       refundPreference,
       paymentMethod: isDemo ? 'demo' : walletOnly ? 'wallet' : (walletApplied > 0 ? 'wallet+razorpay' : 'razorpay'),

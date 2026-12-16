@@ -33,7 +33,20 @@ const expressOrderSchema = new Schema({
     declinedAt:    { type: Date, default: null },
     declinedBy:    { type: String, default: null },
     refundAmount:  { type: Number, default: 0 },   // this line's refund (incl. its share of coupon)
+    // What the customer wants if THIS line can't be supplied (falls back to order.substitutionPref)
+    substitution:  { type: String, enum: ['similar', 'call', 'remove', null], default: null },
   }],
+  substitutionPref: { type: String, enum: ['similar', 'call', 'remove'], default: 'call' },
+  deliveryInstructions: { type: [String], default: [] },   // quick chips: leave_at_door, call_before, no_bell…
+  deliveryNote: { type: String, default: '' },
+  // Post-delivery feedback (see expressExperienceService.rateOrder)
+  rating: {
+    delivery: { type: Number, min: 1, max: 5, default: null },
+    items:    [{ product: { type: Schema.Types.ObjectId, ref: 'ExpressProduct' }, fresh: Boolean }],
+    comment:  { type: String, default: '' },
+    creditGiven: { type: Number, default: 0 },
+    at: { type: Date, default: null },
+  },
 
   deliveryAddress: {
     name: String,
@@ -43,6 +56,7 @@ const expressOrderSchema = new Schema({
     pincode: String,
     lat: Number,
     lng: Number,
+    landmark: String,
   },
 
   pricing: {

@@ -338,5 +338,8 @@ setInterval(autoCancelExpired, 2 * 60 * 1000);
 // ─── Express: confirm orders whose payment succeeded but the app never reported it (every minute) ───
 const { reconcilePendingPayments } = require('./src/controllers/expressCustomerController');
 setInterval(reconcilePendingPayments, 60 * 1000);
+const xpSvc = require('./src/controllers/expressExperienceController');
+setInterval(xpSvc.sweepStockAlerts, 5 * 60 * 1000);      // back-in-stock requests
+setInterval(xpSvc.sweepListReminders, 10 * 60 * 1000);   // weekly basket reminders
 
 module.exports = app;

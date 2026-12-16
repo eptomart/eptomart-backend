@@ -28,6 +28,21 @@ router.post  ('/cart',       protect, ctrl.addToCart);
 router.put   ('/cart',       protect, ctrl.updateCartItem);
 router.delete('/cart/clear', protect, ctrl.clearCart);
 
+// Experience extras: buy-again, reorder, alternatives/alerts, best coupon, rating, saved lists
+const xp = require('../controllers/expressExperienceController');
+router.get ('/reorder/frequent',                protect, xp.frequentItems);
+router.post('/orders/:orderId/reorder',         protect, xp.reorder);
+router.post('/orders/:orderId/rating',          protect, xp.rateOrder);
+router.get ('/stores/:storeId/alternatives/:productId', xp.alternatives);
+router.post('/stock-alerts',                    protect, xp.addStockAlert);
+router.get ('/stock-alerts',                    protect, xp.listStockAlerts);
+router.get ('/best-coupon',                     protect, xp.bestCoupon);
+router.get ('/lists',                           protect, xp.getLists);
+router.post('/lists',                           protect, xp.saveList);
+router.put ('/lists/:id',                       protect, xp.saveList);
+router.delete('/lists/:id',                     protect, xp.deleteList);
+router.post('/lists/:id/add-to-cart',           protect, xp.listToCart);
+
 router.post('/quote',                       protect, ctrl.getQuote);
 router.post('/orders/create-razorpay',      protect, ctrl.createRazorpayOrder);
 router.post('/orders/verify-payment',       protect, ctrl.verifyPayment);

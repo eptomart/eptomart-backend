@@ -1,6 +1,7 @@
 const Product          = require('../models/Product');
 const KoyambeduProduct = require('../models/KoyambeduProduct');
 const { rankByFuzzy }   = require('../utils/fuzzySearch');
+const { unifiedSearch: runSearch } = require('../services/unifiedSearch');
 
 /**
  * Unified, ecosystem-wide product search — powers the Navbar and Home page
@@ -67,22 +68,12 @@ const unifiedSearch = async (req, res) => {
     const limit = Math.min(Number(req.query.limit) || 24, 50);
     if (!query) return res.json({ success: true, results: [], count: 0 });
 
-    const [mainCandidates, koyCandidates] = await Promise.all([
-      fetchCandidates(Product, MAIN_FILTER, query, ['name', 'brand', 'tags', 'description'], { createdAt: -1 }),
-      fetchCandidates(KoyambeduProduct, KOY_FILTER, query, ['name', 'nameTamil', 'description', 'tags'], { freshArrivalDate: -1 }),
-    ]);
-
-    const mainRanked = rankByFuzzy(mainCandidates, query, ['name', 'brand'])
-      .map(({ doc, score }) => ({ ...toResult(doc, 'main', mainLink), score }));
-    const koyRanked = rankByFuzzy(koyCandidates, query, ['name', 'nameTamil'])
-      .map(({ doc, score }) => ({ ...toResult(doc, 'koyambedu', koyLink), score }));
-
-    const combined = [...mainRanked, ...koyRanked].sort((a, b) => b.score - a.score).slice(0, limit);
-
-    res.json({ success: true, results: combined, count: combined.length });
+    const { lat, lng, storeId } = req.query;
+    const out = await runSearch(query, { limit, lat, lng, storeId });
+    res.json({ success: true, ...out, count: out.results.length });
   } catch (err) {
     // Never break the search bar — degrade to empty results instead of a 500.
-    res.json({ success: true, results: [], count: 0 });
+    res.json({ success: true, results: [], suggestions: [], matchQuality: 'none', count: 0 });
   }
 };
 

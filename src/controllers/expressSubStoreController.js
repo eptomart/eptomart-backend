@@ -44,6 +44,7 @@ const cleanDef = (b, partial = false) => {
   if (b.emoji !== undefined) o.emoji = clip(b.emoji, 4);
   if (b.sortOrder !== undefined) o.sortOrder = Math.round(Number(b.sortOrder) || 0);
   if (b.isActive !== undefined) o.isActive = !!b.isActive;
+  if (b.separateCheckout !== undefined) o.separateCheckout = !!b.separateCheckout;
   return { o };
 };
 
@@ -93,6 +94,7 @@ async function storeConfig(storeId) {
     const d = defs.find(x => String(x._id) === String(a.subStore)); if (!d) return null;
     return { subStore: String(a.subStore), name: d.name, slug: d.slug, emoji: d.emoji, accent: d.accent, defActive: d.isActive,
       isVisible: a.isVisible !== false, featured: !!a.featured, sortOrder: a.sortOrder || 0,
+      separateCheckout: a.separateCheckout ?? null, defSeparateCheckout: !!d.separateCheckout,
       banner: a.banner || '', thumbnail: a.thumbnail || '', defBanner: d.banner || '', defThumbnail: d.thumbnail || '', productCount: cnt[String(a.subStore)] || 0 };
   }).filter(Boolean).sort((a, b) => a.sortOrder - b.sortOrder);
   return { storeName: store.name, enabled: !!cfg.enabled, layout: cfg.layout || 'cards', ownerCanEditBanner: !!cfg.ownerCanEditBanner, ownerCanMoveProducts: cfg.ownerCanMoveProducts !== false, assignments };
@@ -121,9 +123,10 @@ const setStoreConfig = async (req, res) => {
       const ids = [...new Set(b.assignments.map(a => String(a.subStore)).filter(isId))];
       const real = new Set((await ExpressSubStore.find({ _id: { $in: ids } }).select('_id').lean()).map(d => String(d._id)));
       const seen = new Set(); const list = [];
+      const prevSep = new Map((cur.assignments || []).map(x => [String(x.subStore), x.separateCheckout]));
       b.assignments.forEach((a, i) => {
         const id = String(a.subStore); if (!real.has(id) || seen.has(id)) return; seen.add(id);
-        list.push({ subStore: id, isVisible: a.isVisible !== false, featured: !!a.featured, sortOrder: Number.isFinite(Number(a.sortOrder)) ? Math.round(Number(a.sortOrder)) : i, banner: url(a.banner), thumbnail: url(a.thumbnail) });
+        list.push({ subStore: id, separateCheckout: typeof a.separateCheckout === 'boolean' ? a.separateCheckout : (a.separateCheckout === null ? null : (prevSep.get(id) ?? null)), isVisible: a.isVisible !== false, featured: !!a.featured, sortOrder: Number.isFinite(Number(a.sortOrder)) ? Math.round(Number(a.sortOrder)) : i, banner: url(a.banner), thumbnail: url(a.thumbnail) });
       });
       dropped = (cur.assignments || []).map(a => String(a.subStore)).filter(id => !seen.has(id));
       next.assignments = list;
@@ -219,7 +222,7 @@ async function publicShape(store, productSubStoreIds) {
   const items = cfg.assignments.filter(a => a.isVisible !== false).map(a => {
     const d = defs.find(x => String(x._id) === String(a.subStore)); if (!d) return null;
     return { _id: String(d._id), slug: d.slug, name: d.name, description: d.description, emoji: d.emoji, accent: d.accent,
-      banner: a.banner || d.banner || '', thumbnail: a.thumbnail || d.thumbnail || '', featured: !!a.featured, sortOrder: a.sortOrder || 0, productCount: count[String(d._id)] || 0 };
+      banner: a.banner || d.banner || '', thumbnail: a.thumbnail || d.thumbnail || '', featured: !!a.featured, sortOrder: a.sortOrder || 0, productCount: count[String(d._id)] || 0, separateCheckout: (a.separateCheckout ?? d.separateCheckout) === true };
   }).filter(Boolean).filter(i => i.productCount > 0).sort((a, b) => (b.featured - a.featured) || (a.sortOrder - b.sortOrder));
   return { enabled: items.length > 0, layout: cfg.layout || 'cards', items };
 }

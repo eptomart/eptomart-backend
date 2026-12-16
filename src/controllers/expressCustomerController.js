@@ -500,6 +500,12 @@ const _getOnlineCatalogueUncached = async (req, res) => {
       })
       .filter(it => it.product.name); // drop anything that somehow has no display name
 
+    // Categories the Super Admin switched OFF for every store are held back here (a store's own hidden list is applied by the app)
+    try {
+      const off = await require('../services/expressAvailability').globallyOffCategories();
+      if (off.size) for (let i = catalogue.length - 1; i >= 0; i--) if (off.has(String(catalogue[i].product.isCombo ? 'Combos' : (catalogue[i].product.category || '')).trim().toLowerCase())) catalogue.splice(i, 1);
+    } catch (e) { console.error('[express.categoryOff]', e.message); }
+
     // Sub-stores (additive): only when the admin switched them on for this store. Products sitting in a hidden / inactive
     // sub-store are held back; everything else is delivered exactly as before. Disabled stores get no extra data at all.
     let subStores = { enabled: false, items: [] };
@@ -728,9 +734,23 @@ async function buildCartResponse(cart, config) {
     const st = await ExpressStore.findById(cart.store).select('name isPaused isActive').lean();
     if (st) { storeName = st.name; storeIsPaused = !!st.isPaused || !st.isActive; }
   } catch { /* non-blocking */ }
+  // Checkout groups: items from a sub-store set to "separate checkout" are paid/delivered as their own order
+  let groups = [{ key: 'main', name: 'Main shop', itemCount: cart.items.length, subtotal }];
+  try {
+    const gm = await require('../services/expressAvailability').lineGroups(cart.store, cart.items.map(i => i.product));
+    const g = new Map();
+    for (const it of cart.items) {
+      const k = gm.get(String(it.product)) || { key: 'main', name: 'Main shop' };
+      const e = g.get(k.key) || { key: k.key, name: k.name, itemCount: 0, subtotal: 0 };
+      e.itemCount += 1; e.subtotal = roundRupee(e.subtotal + it.price * it.quantity); g.set(k.key, e);
+      it.group = k.key;
+    }
+    groups = [...g.values()].sort((a, b) => (a.key === 'main' ? -1 : b.key === 'main' ? 1 : a.name.localeCompare(b.name)));
+  } catch { /* grouping is optional — the cart still works as one */ }
   return {
     _id: cart._id,
     store: cart.store,
+    groups, splitCheckout: groups.length > 1,
     storeName,
     storeIsPaused,
     items: cart.items,
@@ -903,7 +923,7 @@ const clearCart = async (req, res) => {
  * what the customer confirms at checkout is always accurate (same pattern
  * as fruitBasketController.priceOrderRequest).
  */
-async function priceCart(userId, deliveryAddress, couponCode) {
+async function priceCart(userId, deliveryAddress, couponCode, group) {
   const cart = await ExpressCart.findOne({ user: userId });
   if (!cart || cart.items.length === 0) {
     const err = new Error('Your cart is empty.'); err.statusCode = 400; throw err;
@@ -971,7 +991,14 @@ async function priceCart(userId, deliveryAddress, couponCode) {
   let subtotal = 0;
   let totalWeightKg = 0;
   let itemsProcurementCost = 0;
-  for (const line of cart.items) {
+  // Separate-checkout sub-stores: price only the chosen group's lines (other lines stay in the cart for their own checkout)
+  const gm = await require('../services/expressAvailability').lineGroups(cart.store, cart.items.map(l => l.product));
+  const keys = [...new Set(cart.items.map(l => (gm.get(String(l.product)) || { key: 'main' }).key))];
+  const chosen = group || (keys.length === 1 ? keys[0] : null);
+  if (!chosen) { const err = new Error('Your cart has items that are checked out separately. Please choose which to check out first.'); err.statusCode = 409; err.needsGroup = true; throw err; }
+  const lines = cart.items.filter(l => (gm.get(String(l.product)) || { key: 'main' }).key === chosen);
+  if (!lines.length) { const err = new Error('Nothing in your cart for that checkout.'); err.statusCode = 400; throw err; }
+  for (const line of lines) {
     const sp = byProductId.get(String(line.product));
     if (!sp || !sp.product) { const err = new Error(`"${line.name}" is no longer available.`); err.statusCode = 400; throw err; }
     if (sp.stockQty < line.quantity) { const err = new Error(`Only ${sp.stockQty} of "${line.name}" left in stock.`); err.statusCode = 400; throw err; }
@@ -1022,7 +1049,7 @@ async function priceCart(userId, deliveryAddress, couponCode) {
   const platformFee = roundRupee(config.platformFeeAmount ?? 75);
   const total = Math.max(0, roundRupee(roundedSubtotal + deliveryFee + platformFee - couponDiscount));
   return {
-    cart, items, subtotal: roundedSubtotal, deliveryFee, platformFee, total, totalWeightKg,
+    cart, group: chosen, items, subtotal: roundedSubtotal, deliveryFee, platformFee, total, totalWeightKg,
     itemsProcurementCost: Math.round(itemsProcurementCost * 100) / 100,
     largeOrderWarning: totalWeightKg > threshold, distanceKm: distKm,
     estimatedDeliveryMinutes: computeDeliveryEta(distKm, config, store),
@@ -1041,7 +1068,7 @@ async function priceCart(userId, deliveryAddress, couponCode) {
 const getQuote = async (req, res) => {
   try {
     const { deliveryAddress, couponCode } = req.body;
-    const priced = await priceCart(req.user._id, deliveryAddress, couponCode);
+    const priced = await priceCart(req.user._id, deliveryAddress, couponCode, req.body.group);
     // Wallet: shown always (so the customer sees the balance), applied only when asked.
     const walletBalance = req.user.isDemoAccount ? 0 : await walletSvc.getBalance(req.user._id);
     const walletApplied = req.body.useWallet ? Math.min(walletBalance, priced.total) : 0;
@@ -1061,7 +1088,7 @@ const getQuote = async (req, res) => {
     if (err.statusCode) {
       return res.status(err.statusCode).json({
         success: false, message: err.message,
-        outOfRange: !!err.outOfRange, storePaused: !!err.storePaused,
+        outOfRange: !!err.outOfRange, storePaused: !!err.storePaused, needsGroup: !!err.needsGroup,
         distanceKm: err.distanceKm, maxDeliveryDistanceKm: err.maxDeliveryDistanceKm, customOrderPhone: err.customOrderPhone,
       });
     }
@@ -1101,7 +1128,7 @@ const createRazorpayOrder = async (req, res) => {
     const subMap = (req.body.substitutions && typeof req.body.substitutions === 'object') ? req.body.substitutions : {};
     const INSTR = ['leave_at_door', 'call_before', 'no_bell', 'hand_to_me', 'security'];
     const deliveryInstructions = (Array.isArray(req.body.deliveryInstructions) ? req.body.deliveryInstructions : []).filter(x => INSTR.includes(x));
-    const priced = await priceCart(req.user._id, deliveryAddress, couponCode);
+    const priced = await priceCart(req.user._id, deliveryAddress, couponCode, req.body.group);
     // A same-day window that has already started can't be promised — the customer must pick another slot / Quick Delivery
     if (deliverySlot) {
       const st = await ExpressStore.findById(priced.cart.store).select('deliverySlots').lean();
@@ -1136,6 +1163,7 @@ const createRazorpayOrder = async (req, res) => {
       buyer: req.user._id,
       store: priced.cart.store,
       items: priced.items.map(i => ({ ...i, substitution: SUBS.includes(subMap[String(i.product)]) ? subMap[String(i.product)] : null })),
+      checkoutGroup: priced.group && priced.group !== 'main' ? priced.group : null,
       substitutionPref, deliveryInstructions, deliveryNote: String(req.body.deliveryNote || '').slice(0, 200),
       deliveryAddress: {
         name: deliveryAddress.name, phone: deliveryAddress.phone,
@@ -1184,7 +1212,7 @@ const createRazorpayOrder = async (req, res) => {
     if (err.statusCode) {
       return res.status(err.statusCode).json({
         success: false, message: err.message,
-        outOfRange: !!err.outOfRange, storePaused: !!err.storePaused,
+        outOfRange: !!err.outOfRange, storePaused: !!err.storePaused, needsGroup: !!err.needsGroup,
         distanceKm: err.distanceKm, maxDeliveryDistanceKm: err.maxDeliveryDistanceKm, customOrderPhone: err.customOrderPhone,
       });
     }
@@ -1263,7 +1291,7 @@ async function confirmExpressPayment(order, { razorpayPaymentId, razorpaySignatu
   // Clear the cart that was just checked out — best-effort: whoever placed
   // this order (there's always a buyer on an ExpressOrder) gets their cart
   // cleared, same as the inline version this replaced.
-  await ExpressCart.findOneAndUpdate({ user: order.buyer }, { items: [] });
+  await ExpressCart.findOneAndUpdate({ user: order.buyer }, { $pull: { items: { product: { $in: order.items.map(i => i.product) } } } });   // only what was ordered — a separate-checkout group stays in the cart
 
   return order;
 }

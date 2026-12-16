@@ -161,6 +161,7 @@ const expressStoreSchema = new mongoose.Schema({
         _id: false,
         subStore:  { type: mongoose.Schema.Types.ObjectId, ref: 'ExpressSubStore', required: true },
         isVisible: { type: Boolean, default: true },           // false = hidden from customers at this store
+        separateCheckout: { type: Boolean, default: null },    // null = follow the sub-store's default; true/false = this store's own choice
         featured:  { type: Boolean, default: false },
         sortOrder: { type: Number, default: 0 },
         banner:    { type: String, default: '' },              // store-specific banner (overrides the definition's)

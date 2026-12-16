@@ -1,0 +1,42 @@
+// On/off switches + separate-checkout grouping
+const test = require('node:test'); const assert = require('node:assert/strict');
+const { fakeRes, chain } = require('./helpers');
+const Store = require('../../src/models/ExpressStore'); const SP = require('../../src/models/ExpressStoreProduct');
+const Def = require('../../src/models/ExpressSubStore'); const Cat = require('../../src/models/ExpressCategory');
+const svc = require('../../src/services/expressAvailability'); const c = require('../../src/controllers/expressAvailabilityController');
+const ID = (n) => String(n).padStart(24, '0');
+
+test('AV-01 lines group by sub-store only when it checks out separately (store override beats default)', async () => {
+  Store.findById = () => chain({ subStores: { enabled: true, assignments: [{ subStore: ID(1), separateCheckout: null }, { subStore: ID(2), separateCheckout: false }, { subStore: ID(3), separateCheckout: true }] } });
+  SP.find = () => chain([{ product: ID(11), subStore: ID(1) }, { product: ID(12), subStore: ID(2) }, { product: ID(13), subStore: ID(3) }]);
+  Def.find = () => chain([{ _id: ID(1), name: 'Flowers', separateCheckout: true }, { _id: ID(2), name: 'Dairy', separateCheckout: true }, { _id: ID(3), name: 'Gifts', separateCheckout: false }]);
+  const m = await svc.lineGroups(ID(9), [ID(10), ID(11), ID(12), ID(13)]);
+  assert.equal(m.get(ID(10)).key, 'main');            // main shop
+  assert.equal(m.get(ID(11)).key, ID(1));             // default true, no override → separate
+  assert.equal(m.get(ID(12)).key, 'main');            // store said false → stays with main
+  assert.equal(m.get(ID(13)).key, ID(3));             // store said true → separate
+});
+test('AV-02 feature off → everything is one group', async () => {
+  Store.findById = () => chain({ subStores: { enabled: false } });
+  const m = await svc.lineGroups(ID(9), [ID(11)]); assert.equal(m.get(ID(11)).key, 'main');
+});
+test('AV-03 owner cannot switch on what Super Admin turned off', async () => {
+  Cat.exists = async () => ({ _id: 1 }); let r = fakeRes();
+  await c.ownerSet({ manager: { store: ID(9), name: 'o' }, body: { category: { name: 'Flowers', visible: true } } }, r); assert.equal(r.statusCode, 403);
+  Def.exists = async () => ({ _id: 1 }); r = fakeRes();
+  await c.ownerSet({ manager: { store: ID(9), name: 'o' }, body: { subStore: { id: ID(2), visible: true } } }, r); assert.equal(r.statusCode, 403);
+});
+test('AV-04 owner can switch OFF a category (adds to hidden list) and nothing-to-change is rejected', async () => {
+  let upd; Store.updateOne = async (q, u) => { upd = u; return { matchedCount: 1 }; };
+  Store.findById = () => chain({ shopLayout: { hiddenCategories: ['Flowers'] }, subStores: { enabled: false } });
+  const ids = require('../../src/models/ExpressOnlineListing'); ids.find = () => chain([]); Cat.find = () => chain([]);
+  let r = fakeRes(); await c.ownerSet({ manager: { store: ID(9), name: 'o' }, body: { category: { name: 'Flowers', visible: false } } }, r);
+  assert.deepEqual(upd, { $addToSet: { 'shopLayout.hiddenCategories': 'Flowers' } });
+  r = fakeRes(); await c.ownerSet({ manager: { store: ID(9), name: 'o' }, body: {} }, r); assert.equal(r.statusCode, 400);
+});
+test('AV-05 admin set: sub-store default separate flag saved', async () => {
+  let set; Def.findByIdAndUpdate = async (id, u) => { set = u.$set; return { _id: id }; };
+  Def.find = () => chain([]); const L = require('../../src/models/ExpressOnlineListing'); L.find = () => chain([]); Cat.find = () => chain([]);
+  const r = fakeRes(); await c.adminSet({ body: { subStore: { id: ID(2), separateCheckout: true } } }, r);
+  assert.deepEqual(set, { separateCheckout: true });
+});

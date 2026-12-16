@@ -36,6 +36,7 @@ const expressOrderSchema = new Schema({
     // What the customer wants if THIS line can't be supplied (falls back to order.substitutionPref)
     substitution:  { type: String, enum: ['similar', 'call', 'remove', null], default: null },
   }],
+  checkoutGroup: { type: String, default: null },          // 'main' or a sub-store id when the cart was split into separate checkouts
   substitutionPref: { type: String, enum: ['similar', 'call', 'remove'], default: 'call' },
   deliveryInstructions: { type: [String], default: [] },   // quick chips: leave_at_door, call_before, no_bell…
   deliveryNote: { type: String, default: '' },

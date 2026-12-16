@@ -61,6 +61,9 @@ router.get  ('/owner/overview',             ...money, owner.overview);
 router.get  ('/owner/catalog',              ...ownerO, owner.listCatalog);
 // Sub-stores assigned to this store by the admin (owner can only ever touch their own store's)
 const subCtrl = require('../controllers/expressSubStoreController');
+const avail = require('../controllers/expressAvailabilityController');
+router.get  ('/owner/availability',          ...ownerO, avail.ownerGet);
+router.patch('/owner/availability',          ...ownerO, avail.ownerSet);
 router.get  ('/owner/sub-stores',           ...ownerO, subCtrl.ownerGet);
 router.get  ('/owner/sub-stores/products',  ...ownerO, subCtrl.ownerProducts);
 router.get  ('/owner/sub-stores/report',    ...ownerO, subCtrl.ownerReport);

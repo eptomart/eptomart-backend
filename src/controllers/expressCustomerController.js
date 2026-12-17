@@ -63,9 +63,12 @@ const getRazorpay = () => {
 const genOrderId = () => 'EX-' + crypto.randomBytes(4).toString('hex').toUpperCase();
 
 async function getMarginConfig() {
-  let config = await ExpressMarginConfig.findOne({ key: 'default' });
-  if (!config) config = await ExpressMarginConfig.create({ key: 'default' });
-  return config;
+  // Read on every cart / catalogue call but changed rarely → cached for 15 s (never mutated here)
+  return require('../utils/ttlCache').memo('express:margin-config', 15000, async () => {
+    let config = await ExpressMarginConfig.findOne({ key: 'default' });
+    if (!config) config = await ExpressMarginConfig.create({ key: 'default' });
+    return config;
+  });
 }
 
 // Resolves the minimum-order delivery fee rule for a specific store,
@@ -745,21 +748,21 @@ async function computeCartWeightKg(cart) {
 
 async function buildCartResponse(cart, config) {
   if (!cart) return { items: [], itemCount: 0, subtotal: 0, totalWeightKg: 0, largeOrderWarning: false };
-  const totalWeightKg = Math.round((await computeCartWeightKg(cart)) * 100) / 100;
+  // weight, store info and checkout groups are independent → fetched together
+  const storeP = ExpressStore.findById(cart.store).select('name isPaused isActive subStores').lean().catch(() => null);
+  const [weightRaw, storeDoc] = await Promise.all([computeCartWeightKg(cart), storeP]);
+  const totalWeightKg = Math.round(weightRaw * 100) / 100;
   const subtotal = roundRupee(cart.items.reduce((sum, i) => sum + i.price * i.quantity, 0));
   const threshold = config.largeOrderThresholdKg || 12;
   // The cart belongs to ONE store (the one its items were added from). Send the
   // name/hold state so the app can tell the customer when they are browsing a
   // different store than the one their cart (and checkout) is actually tied to.
   let storeName = null, storeIsPaused = false;
-  try {
-    const st = await ExpressStore.findById(cart.store).select('name isPaused isActive').lean();
-    if (st) { storeName = st.name; storeIsPaused = !!st.isPaused || !st.isActive; }
-  } catch { /* non-blocking */ }
+  if (storeDoc) { storeName = storeDoc.name; storeIsPaused = !!storeDoc.isPaused || !storeDoc.isActive; }
   // Checkout groups: items from a sub-store set to "separate checkout" are paid/delivered as their own order
   let groups = [{ key: 'main', name: 'Main shop', itemCount: cart.items.length, subtotal }];
   try {
-    const gm = await require('../services/expressAvailability').lineGroups(cart.store, cart.items.map(i => i.product));
+    const gm = await require('../services/expressAvailability').lineGroups(cart.store, cart.items.map(i => i.product), storeDoc);
     const g = new Map();
     for (const it of cart.items) {
       const k = gm.get(String(it.product)) || { key: 'main', name: 'Main shop' };
@@ -806,26 +809,30 @@ const addToCart = async (req, res) => {
     if (!storeId || !productId) return fail(res, 400, 'storeId and productId are required');
     if (!Number.isFinite(Number(quantity)) || Number(quantity) <= 0) return fail(res, 400, 'quantity must be a positive number');
 
-    const store = await ExpressStore.findById(storeId).lean();
+    // Independent lookups run together (was one-after-another)
+    const [store, storeProduct, config, cartDoc] = await Promise.all([
+      ExpressStore.findById(storeId).select('isActive isArchived').lean(),
+      ExpressStoreProduct.findOne({ store: storeId, product: productId, isAvailable: true, ...LIVE_FILTER })
+        .populate({ path: 'product', populate: { path: 'koyambeduProduct', select: 'name' } }),
+      getMarginConfig(),
+      ExpressCart.findOne({ user: req.user._id }),
+    ]);
     if (!store || !store.isActive || store.isArchived) return fail(res, 400, 'This store is no longer available.');
     // Deliberately NOT blocked by store.isPaused — customers can keep
     // browsing and building their cart while a store is on hold for high
     // demand; only checkout (priceCart below) is gated until the store
     // reopens, so nobody loses the items they picked out while waiting.
 
-    const storeProduct = await ExpressStoreProduct.findOne({ store: storeId, product: productId, isAvailable: true, ...LIVE_FILTER })
-      .populate({ path: 'product', populate: { path: 'koyambeduProduct', select: 'name' } });
     // Product is sellable whether it's Koyambedu-linked (name comes from
     // the populated koyambeduProduct) or a native Express product/combo
     // (name lives directly on the ExpressProduct document) — either way we
     // just need the ExpressProduct itself to exist.
     if (!storeProduct || !storeProduct.product) return fail(res, 404, 'Product not available at this store');
 
-    const config = await getMarginConfig();
     const pricing = computeSellingPrice(storeProduct.product, config, 1);
     const productName = storeProduct.product.nameOverride || storeProduct.product.koyambeduProduct?.name || storeProduct.product.name;
 
-    let cart = await ExpressCart.findOne({ user: req.user._id });
+    let cart = cartDoc;
 
     // A cart is tied to exactly one store — if the customer already has
     // items from a different store, starting fresh here is the correct
@@ -847,7 +854,8 @@ const addToCart = async (req, res) => {
     // silently accumulates to 15, only surfacing as a confusing "only 10
     // left" error much later at checkout instead of being stopped here.
     const requestedTotal = (existing?.quantity || 0) + Number(quantity);
-    if (!(await require('../services/expressStoreMode').applyStock(storeId, [storeProduct]))) storeProduct.stockQty += (await require('../services/a88Service').stockBoost(storeId, [productId])).get(String(productId)) || 0;
+    // A88 top-up is only looked up when the shelf alone can't cover the request (the common case needs no extra queries)
+    if (!(await require('../services/expressStoreMode').applyStock(storeId, [storeProduct])) && storeProduct.stockQty < requestedTotal) storeProduct.stockQty += (await require('../services/a88Service').stockBoost(storeId, [productId])).get(String(productId)) || 0;
     if (storeProduct.stockQty < requestedTotal) {
       return fail(res, 400, existing
         ? `Only ${storeProduct.stockQty} of "${productName}" available — you already have ${existing.quantity} in your cart.`

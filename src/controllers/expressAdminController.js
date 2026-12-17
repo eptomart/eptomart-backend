@@ -1046,6 +1046,7 @@ const updateMarginConfig = async (req, res) => {
     const config = await ExpressMarginConfig.findOneAndUpdate(
       { key: 'default' }, update, { new: true, upsert: true, runValidators: true }
     );
+    try { require('../utils/ttlCache').clear('express:margin-config'); } catch { /* ignore */ }
     res.json({ success: true, config });
   } catch (err) {
     console.error('[express.updateMarginConfig]', err);
@@ -1076,6 +1077,7 @@ const recomputeLogisticsCost = async (req, res) => {
       return fail(res, 400, 'storeCosts (array) and totalProcurementKg are required');
     }
     const logisticsCostPerKg = computeLogisticsCostPerKg(storeCosts, totalProcurementKg);
+    try { require('../utils/ttlCache').clear('express:margin-config'); } catch { /* ignore */ }
     const config = await ExpressMarginConfig.findOneAndUpdate(
       { key: 'default' },
       {

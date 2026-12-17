@@ -14,9 +14,9 @@ async function globallyOffCategories() {
 }
 
 // Map(productId → { key, name }) — key is 'main' unless the product sits in a sub-store that checks out separately at this store.
-async function lineGroups(storeId, productIds) {
+async function lineGroups(storeId, productIds, storeDoc) {
   const out = new Map(); productIds.forEach(id => out.set(String(id), { key: 'main', name: 'Main shop', mode: 'same_day' }));
-  const store = await ExpressStore.findById(storeId).select('subStores').lean();
+  const store = storeDoc && storeDoc.subStores !== undefined ? storeDoc : await ExpressStore.findById(storeId).select('subStores').lean();
   const cfg = store?.subStores;
   if (!cfg?.enabled || !(cfg.assignments || []).length) return out;
   const sps = await ExpressStoreProduct.find({ store: storeId, product: { $in: productIds }, subStore: { $ne: null } }).select('product subStore').lean();

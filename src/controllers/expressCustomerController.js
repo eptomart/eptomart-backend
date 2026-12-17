@@ -763,7 +763,7 @@ async function buildCartResponse(cart, config) {
     const g = new Map();
     for (const it of cart.items) {
       const k = gm.get(String(it.product)) || { key: 'main', name: 'Main shop' };
-      const e = g.get(k.key) || { key: k.key, name: k.name, mode: k.mode || 'same_day', minDays: k.minDays, maxDays: k.maxDays, itemCount: 0, subtotal: 0 };
+      const e = g.get(k.key) || { key: k.key, name: k.name, mode: k.mode || 'same_day', gift: !!k.gift, minDays: k.minDays, maxDays: k.maxDays, itemCount: 0, subtotal: 0 };
       e.itemCount += 1; e.subtotal = roundRupee(e.subtotal + it.price * it.quantity); g.set(k.key, e);
       it.group = k.key;
     }

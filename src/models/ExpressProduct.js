@@ -121,6 +121,8 @@ const expressProductSchema = new mongoose.Schema({
   // Always omit the key (or use $unset) rather than assigning null — see
   // resolveExpressProduct/createProduct/adminSetProductPlu.
   plu: { type: Number, min: 100, max: 299 },
+  // Imported from the old standalone Fruit Baskets & Hampers vertical (lets the import be re-run without duplicates)
+  legacyFruitBasket: { type: mongoose.Schema.Types.ObjectId, ref: 'FruitBasketProduct', default: undefined },
 }, { timestamps: true });
 
 expressProductSchema.index({ isActive: 1 });

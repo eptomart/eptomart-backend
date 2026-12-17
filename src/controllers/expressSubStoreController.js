@@ -45,6 +45,7 @@ const cleanDef = (b, partial = false) => {
   if (b.sortOrder !== undefined) o.sortOrder = Math.round(Number(b.sortOrder) || 0);
   if (b.isActive !== undefined) o.isActive = !!b.isActive;
   if (b.separateCheckout !== undefined) o.separateCheckout = !!b.separateCheckout;
+  if (b.askGiftMessage !== undefined) o.askGiftMessage = !!b.askGiftMessage;
   return { o };
 };
 
@@ -229,3 +230,17 @@ async function publicShape(store, productSubStoreIds) {
 }
 
 module.exports = { adminProducts, ownerProducts, listDefs, createDef, updateDef, deleteDef, getStoreConfig, setStoreConfig, adminAssignProducts, ownerGet, ownerAssignProducts, ownerBanner, adminReport, ownerReport, publicShape, _cleanDef: cleanDef, _slugify: slugify };
+
+// ── Move the old Fruit Baskets & Hampers catalogue into this Express store's sub-stores ──
+const legacy = require('../services/expressLegacyImport');
+module.exports.legacyPreview = async (req, res) => {
+  try { if (!isId(req.params.storeId)) return fail(res, 400, 'Invalid store'); res.json({ success: true, ...(await legacy.preview(req.params.storeId)) }); }
+  catch (e) { console.error('[subStore.legacyPreview]', e.message); fail(res, 500, 'Could not load the baskets'); }
+};
+module.exports.legacyImport = async (req, res) => {
+  try {
+    if (!isId(req.params.storeId)) return fail(res, 400, 'Invalid store');
+    const out = await legacy.importProducts(req.params.storeId, req.body.picks, req.body);
+    res.json({ success: true, ...out, config: await storeConfig(req.params.storeId) });
+  } catch (e) { console.error('[subStore.legacyImport]', e.message); fail(res, e.status || 500, e.status ? e.message : 'Import failed'); }
+};

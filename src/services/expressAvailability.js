@@ -21,14 +21,14 @@ async function lineGroups(storeId, productIds) {
   if (!cfg?.enabled || !(cfg.assignments || []).length) return out;
   const sps = await ExpressStoreProduct.find({ store: storeId, product: { $in: productIds }, subStore: { $ne: null } }).select('product subStore').lean();
   if (!sps.length) return out;
-  const defs = await ExpressSubStore.find({ _id: { $in: [...new Set(sps.map(s => String(s.subStore)))] } }).select('name isActive separateCheckout').lean();
+  const defs = await ExpressSubStore.find({ _id: { $in: [...new Set(sps.map(s => String(s.subStore)))] } }).select('name isActive separateCheckout askGiftMessage').lean();
   for (const sp of sps) {
     const a = cfg.assignments.find(x => String(x.subStore) === String(sp.subStore));
     const d = defs.find(x => String(x._id) === String(sp.subStore));
     if (!a || !d) continue;
     const prebook = a.deliveryMode === 'prebook';   // a different delivery promise can never share a checkout with same-day items
     if (prebook || (a.separateCheckout ?? d.separateCheckout) === true) {
-      out.set(String(sp.product), { key: String(d._id), name: d.name, mode: prebook ? 'prebook' : 'same_day', minDays: a.prebookMinDays || 1, maxDays: Math.max(a.prebookMinDays || 1, a.prebookMaxDays || 3) });
+      out.set(String(sp.product), { key: String(d._id), name: d.name, gift: d.askGiftMessage === true, mode: prebook ? 'prebook' : 'same_day', minDays: a.prebookMinDays || 1, maxDays: Math.max(a.prebookMinDays || 1, a.prebookMaxDays || 3) });
     }
   }
   return out;

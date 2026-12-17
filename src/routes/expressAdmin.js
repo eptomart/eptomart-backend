@@ -29,6 +29,8 @@ router.get   ('/stores/:storeId/sub-stores',         protectAdmin, subCtrl.getSt
 router.get   ('/stores/:storeId/sub-stores/products', protectAdmin, subCtrl.adminProducts);
 router.post  ('/sub-stores/upload-image',            protectAdmin, (req, res, next) => require('../config/cloudinary').uploadExpressProduct.single('image')(req, res, (e) => e ? res.status(400).json({ success: false, message: 'Image upload failed (JPG, PNG or WebP, up to 5 MB)' }) : next()), ownerCtrl.uploadImage);
 router.put   ('/stores/:storeId/sub-stores',         protectAdmin, subCtrl.setStoreConfig);
+router.get   ('/stores/:storeId/import-baskets',    protectAdmin, subCtrl.legacyPreview);
+router.post  ('/stores/:storeId/import-baskets',    protectAdmin, subCtrl.legacyImport);
 router.patch ('/stores/:storeId/sub-stores/products', protectAdmin, subCtrl.adminAssignProducts);
 
 // Stores

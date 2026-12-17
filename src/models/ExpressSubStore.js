@@ -14,6 +14,7 @@ const schema = new mongoose.Schema({
   emoji:       { type: String, default: '' },
   sortOrder:   { type: Number, default: 0 },      // default order (a store can override per assignment)
   isActive:    { type: Boolean, default: true },  // master on/off for this sub-store everywhere
+  askGiftMessage: { type: Boolean, default: false },  // checkout shows a "gift message / card note" box for orders from this sub-store
   separateCheckout: { type: Boolean, default: false }, // true = items from this sub-store are paid/delivered as their OWN order (default for every store; a store can override)
   createdBy:   { type: String, default: '' },
 }, { timestamps: true });

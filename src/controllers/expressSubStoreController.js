@@ -224,7 +224,8 @@ async function publicShape(store, productSubStoreIds) {
   const items = cfg.assignments.filter(a => a.isVisible !== false).map(a => {
     const d = defs.find(x => String(x._id) === String(a.subStore)); if (!d) return null;
     return { _id: String(d._id), slug: d.slug, name: d.name, description: d.description, emoji: d.emoji, accent: d.accent,
-      banner: a.banner || d.banner || '', thumbnail: a.thumbnail || d.thumbnail || '', featured: !!a.featured, sortOrder: a.sortOrder || 0, productCount: count[String(d._id)] || 0, separateCheckout: (a.separateCheckout ?? d.separateCheckout) === true };
+      banner: a.thumbnail || a.banner || d.thumbnail || d.banner || '', thumbnail: a.thumbnail || a.banner || d.thumbnail || d.banner || '',   // ONE image (older data may sit in either field)
+      featured: !!a.featured, sortOrder: a.sortOrder || 0, productCount: count[String(d._id)] || 0, separateCheckout: (a.separateCheckout ?? d.separateCheckout) === true };
   }).filter(Boolean).filter(i => i.productCount > 0).sort((a, b) => (b.featured - a.featured) || (a.sortOrder - b.sortOrder));
   return { enabled: items.length > 0, layout: cfg.layout || 'cards', items };
 }

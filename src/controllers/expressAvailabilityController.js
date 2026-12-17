@@ -90,7 +90,7 @@ exports.ownerSet = async (req, res) => {
       }
       if (b.subStore.separateCheckout !== undefined) set['subStores.assignments.$[a].separateCheckout'] = b.subStore.separateCheckout === null ? null : !!b.subStore.separateCheckout;
       if (b.subStore.deliveryMode !== undefined) {
-        if (!['same_day', 'prebook'].includes(b.subStore.deliveryMode)) return fail(res, 400, 'Choose same-day or pre-book');
+        if (!['same_day', 'prebook', 'both'].includes(b.subStore.deliveryMode)) return fail(res, 400, 'Choose same-day, pre-book or both');
         set['subStores.assignments.$[a].deliveryMode'] = b.subStore.deliveryMode;
       }
       if (b.subStore.prebookMinDays !== undefined || b.subStore.prebookMaxDays !== undefined) {

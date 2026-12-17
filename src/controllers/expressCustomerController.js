@@ -763,10 +763,12 @@ async function buildCartResponse(cart, config) {
     const g = new Map();
     for (const it of cart.items) {
       const k = gm.get(String(it.product)) || { key: 'main', name: 'Main shop' };
-      const e = g.get(k.key) || { key: k.key, name: k.name, mode: k.mode || 'same_day', gift: !!k.gift, minDays: k.minDays, maxDays: k.maxDays, itemCount: 0, subtotal: 0 };
+      const e = g.get(k.key) || { key: k.key, name: k.name, gift: false, metas: [], itemCount: 0, subtotal: 0 };
+      e.metas.push(k); if (k.gift) e.gift = true;
       e.itemCount += 1; e.subtotal = roundRupee(e.subtotal + it.price * it.quantity); g.set(k.key, e);
       it.group = k.key;
     }
+    for (const e of g.values()) { Object.assign(e, require('../services/expressAvailability').groupMode(e.metas)); delete e.metas; }
     groups = [...g.values()].sort((a, b) => (a.key === 'main' ? -1 : b.key === 'main' ? 1 : a.name.localeCompare(b.name)));
   } catch { /* grouping is optional — the cart still works as one */ }
   return {
@@ -873,6 +875,7 @@ const addToCart = async (req, res) => {
       });
     }
     await cart.save();
+    require('../services/expressActivityService').log(req.user._id, { store: storeId, type: 'cart_set', product: productId, name: productName, quantity: (existing ? existing.quantity : Number(quantity)) });
 
     res.json({ success: true, cart: await buildCartResponse(cart.toObject(), config) });
   } catch (err) {
@@ -918,6 +921,7 @@ const updateCartItem = async (req, res) => {
       item.quantity = Number(quantity);
     }
     await cart.save();
+    require('../services/expressActivityService').log(req.user._id, { store: cart.store, type: Number(quantity) <= 0 ? 'cart_remove' : 'cart_set', product: productId, name: cart.items.find(i => String(i.product) === String(productId))?.name, quantity: Number(quantity) });
 
     const config = await getMarginConfig();
     res.json({ success: true, cart: await buildCartResponse(cart.toObject(), config) });
@@ -929,7 +933,8 @@ const updateCartItem = async (req, res) => {
 
 const clearCart = async (req, res) => {
   try {
-    await ExpressCart.findOneAndUpdate({ user: req.user._id }, { items: [] });
+    const prev = await ExpressCart.findOneAndUpdate({ user: req.user._id }, { items: [] }).select('store').lean();
+    if (prev) require('../services/expressActivityService').log(req.user._id, { store: prev.store, type: 'cart_clear' });
     res.json({ success: true, message: 'Cart cleared' });
   } catch (err) {
     console.error('[express.clearCart]', err);
@@ -1019,7 +1024,7 @@ async function priceCart(userId, deliveryAddress, couponCode, group) {
   const chosen = group || (keys.length === 1 ? keys[0] : null);
   if (!chosen) { const err = new Error('Your cart has items that are checked out separately. Please choose which to check out first.'); err.statusCode = 409; err.needsGroup = true; throw err; }
   const lines = cart.items.filter(l => (gm.get(String(l.product)) || { key: 'main' }).key === chosen);
-  const groupMeta = [...gm.values()].find(g => g.key === chosen) || { key: 'main', mode: 'same_day' };
+  const groupMeta = { key: chosen, ...require('../services/expressAvailability').groupMode(lines.map(l => gm.get(String(l.product)))) };
   if (!lines.length) { const err = new Error('Nothing in your cart for that checkout.'); err.statusCode = 400; throw err; }
   for (const line of lines) {
     const sp = byProductId.get(String(line.product));
@@ -1159,7 +1164,7 @@ const createRazorpayOrder = async (req, res) => {
     const deliveryInstructions = (Array.isArray(req.body.deliveryInstructions) ? req.body.deliveryInstructions : []).filter(x => INSTR.includes(x));
     const priced = await priceCart(req.user._id, deliveryAddress, couponCode, req.body.group);
     // Pre-book sub-store: only a future date inside the owner's window — never Quick Delivery or today
-    if (priced.groupMeta?.mode === 'prebook') {
+    if (priced.groupMeta?.mode === 'prebook' || (priced.groupMeta?.mode === 'both' && deliverySlot && deliverySlot.date && deliverySlot.date > istDatePlus(0))) {
       const ok = validPrebookSlot(deliverySlot, priced.groupMeta);
       if (!ok) return fail(res, 409, `This section is delivered by pre-booking. Please choose a delivery date ${priced.groupMeta.minDays === priced.groupMeta.maxDays ? `${priced.groupMeta.minDays} day(s) from today` : `between ${priced.groupMeta.minDays} and ${priced.groupMeta.maxDays} days from today`}.`);
     }

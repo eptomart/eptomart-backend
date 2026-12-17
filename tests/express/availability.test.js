@@ -59,3 +59,11 @@ test('AV-07 pre-book slot validation: future window only, never quick/today', ()
   assert.equal(validPrebookSlot({ date: '2026-12-18', label: 'Quick Delivery (~30 min)', isQuick: true }, meta, now), false);
   assert.equal(validPrebookSlot(null, meta, now), false);
 });
+
+test('AV-08 effective group mode: same-day line wins; all-both widens; prebook stays prebook', () => {
+  const { groupMode } = svc;
+  assert.equal(groupMode([{ mode: 'same_day' }, { mode: 'both', minDays: 1, maxDays: 5 }]).mode, 'same_day');
+  const b = groupMode([{ mode: 'both', minDays: 1, maxDays: 7 }, { mode: 'both', minDays: 2, maxDays: 5 }]);
+  assert.deepEqual([b.mode, b.minDays, b.maxDays], ['both', 2, 5]);
+  assert.equal(groupMode([{ mode: 'prebook', minDays: 1, maxDays: 3 }]).mode, 'prebook');
+});

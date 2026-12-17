@@ -44,6 +44,7 @@ router.put ('/lists/:id',                       protect, xp.saveList);
 router.delete('/lists/:id',                     protect, xp.deleteList);
 router.post('/lists/:id/add-to-cart',           protect, xp.listToCart);
 
+router.post('/activity',                         protect, require('../controllers/expressActivityController').track);
 router.post('/quote',                       protect, ctrl.getQuote);
 router.post('/orders/create-razorpay',      protect, ctrl.createRazorpayOrder);
 router.post('/orders/verify-payment',       protect, ctrl.verifyPayment);

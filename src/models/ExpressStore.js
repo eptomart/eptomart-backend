@@ -162,7 +162,7 @@ const expressStoreSchema = new mongoose.Schema({
         subStore:  { type: mongoose.Schema.Types.ObjectId, ref: 'ExpressSubStore', required: true },
         isVisible: { type: Boolean, default: true },           // false = hidden from customers at this store
         separateCheckout: { type: Boolean, default: null },    // null = follow the sub-store's default; true/false = this store's own choice
-        deliveryMode: { type: String, enum: ['same_day', 'prebook'], default: 'same_day' },   // prebook = customer picks a future date (always its own checkout)
+        deliveryMode: { type: String, enum: ['same_day', 'prebook', 'both'], default: 'same_day' },   // prebook = future date only (always its own checkout); both = customer chooses same-day OR a future date
         prebookMinDays: { type: Number, default: 1, min: 1, max: 14 },   // earliest delivery: N days from today
         prebookMaxDays: { type: Number, default: 3, min: 1, max: 30 },   // furthest delivery: N days from today
         featured:  { type: Boolean, default: false },

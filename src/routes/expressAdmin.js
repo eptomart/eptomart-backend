@@ -17,6 +17,9 @@ const { uploadExpressBanner } = require('../config/cloudinary');
 
 // Sub-stores (Super Admin): definitions, per-store assignment/layout/permissions, product assignment, report
 const subCtrl = require('../controllers/expressSubStoreController');
+const actCtrl = require('../controllers/expressActivityController');
+router.get   ('/activity/users',                    protectAdmin, actCtrl.adminUsers);
+router.get   ('/activity/feed',                     protectAdmin, actCtrl.adminFeed);
 const availCtrl = require('../controllers/expressAvailabilityController');
 router.get   ('/availability',                       protectAdmin, availCtrl.adminGet);
 router.patch ('/availability',                       protectAdmin, availCtrl.adminSet);

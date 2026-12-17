@@ -40,3 +40,22 @@ test('AV-05 admin set: sub-store default separate flag saved', async () => {
   const r = fakeRes(); await c.adminSet({ body: { subStore: { id: ID(2), separateCheckout: true } } }, r);
   assert.deepEqual(set, { separateCheckout: true });
 });
+
+test('AV-06 pre-book sub-store is always its own checkout and carries its date window', async () => {
+  Store.findById = () => chain({ subStores: { enabled: true, assignments: [{ subStore: ID(1), separateCheckout: false, deliveryMode: 'prebook', prebookMinDays: 2, prebookMaxDays: 5 }] } });
+  SP.find = () => chain([{ product: ID(11), subStore: ID(1) }]);
+  Def.find = () => chain([{ _id: ID(1), name: 'Flowers', separateCheckout: false }]);
+  const m = await svc.lineGroups(ID(9), [ID(11)]);
+  assert.equal(m.get(ID(11)).key, ID(1)); assert.equal(m.get(ID(11)).mode, 'prebook'); assert.equal(m.get(ID(11)).minDays, 2); assert.equal(m.get(ID(11)).maxDays, 5);
+});
+test('AV-07 pre-book slot validation: future window only, never quick/today', () => {
+  const { validPrebookSlot } = require('../../src/controllers/expressCustomerController');
+  const now = new Date('2026-12-17T06:00:00Z');   // 11:30 IST on the 17th
+  const meta = { minDays: 1, maxDays: 3 };
+  assert.equal(validPrebookSlot({ date: '2026-12-18', label: '9:00 AM - 12:00 PM' }, meta, now), true);
+  assert.equal(validPrebookSlot({ date: '2026-12-20', label: 'x' }, meta, now), true);
+  assert.equal(validPrebookSlot({ date: '2026-12-17', label: 'x' }, meta, now), false);   // today
+  assert.equal(validPrebookSlot({ date: '2026-12-21', label: 'x' }, meta, now), false);   // too far
+  assert.equal(validPrebookSlot({ date: '2026-12-18', label: 'Quick Delivery (~30 min)', isQuick: true }, meta, now), false);
+  assert.equal(validPrebookSlot(null, meta, now), false);
+});

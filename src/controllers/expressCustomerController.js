@@ -763,7 +763,7 @@ async function buildCartResponse(cart, config) {
     const g = new Map();
     for (const it of cart.items) {
       const k = gm.get(String(it.product)) || { key: 'main', name: 'Main shop' };
-      const e = g.get(k.key) || { key: k.key, name: k.name, itemCount: 0, subtotal: 0 };
+      const e = g.get(k.key) || { key: k.key, name: k.name, mode: k.mode || 'same_day', minDays: k.minDays, maxDays: k.maxDays, itemCount: 0, subtotal: 0 };
       e.itemCount += 1; e.subtotal = roundRupee(e.subtotal + it.price * it.quantity); g.set(k.key, e);
       it.group = k.key;
     }
@@ -1019,6 +1019,7 @@ async function priceCart(userId, deliveryAddress, couponCode, group) {
   const chosen = group || (keys.length === 1 ? keys[0] : null);
   if (!chosen) { const err = new Error('Your cart has items that are checked out separately. Please choose which to check out first.'); err.statusCode = 409; err.needsGroup = true; throw err; }
   const lines = cart.items.filter(l => (gm.get(String(l.product)) || { key: 'main' }).key === chosen);
+  const groupMeta = [...gm.values()].find(g => g.key === chosen) || { key: 'main', mode: 'same_day' };
   if (!lines.length) { const err = new Error('Nothing in your cart for that checkout.'); err.statusCode = 400; throw err; }
   for (const line of lines) {
     const sp = byProductId.get(String(line.product));
@@ -1071,7 +1072,7 @@ async function priceCart(userId, deliveryAddress, couponCode, group) {
   const platformFee = roundRupee(config.platformFeeAmount ?? 75);
   const total = Math.max(0, roundRupee(roundedSubtotal + deliveryFee + platformFee - couponDiscount));
   return {
-    cart, group: chosen, items, subtotal: roundedSubtotal, deliveryFee, platformFee, total, totalWeightKg,
+    cart, group: chosen, groupMeta, items, subtotal: roundedSubtotal, deliveryFee, platformFee, total, totalWeightKg,
     itemsProcurementCost: Math.round(itemsProcurementCost * 100) / 100,
     largeOrderWarning: totalWeightKg > threshold, distanceKm: distKm,
     estimatedDeliveryMinutes: computeDeliveryEta(distKm, config, store),
@@ -1104,7 +1105,7 @@ const getQuote = async (req, res) => {
       valueFee: priced.valueFee, distanceSurcharge: priced.distanceSurcharge,
       freeDeliveryDistanceKm: priced.freeDeliveryDistanceKm, distanceStepKm: priced.distanceStepKm,
       distanceChargePerStep: priced.distanceChargePerStep, maxDeliveryDistanceKm: priced.maxDeliveryDistanceKm,
-      couponCode: priced.couponCode, couponDiscount: priced.couponDiscount,
+      couponCode: priced.couponCode, couponDiscount: priced.couponDiscount, deliveryMode: priced.groupMeta?.mode || 'same_day',
     });
   } catch (err) {
     if (err.statusCode) {
@@ -1142,6 +1143,12 @@ const trackVisit = async (req, res) => {
 };
 
 /** POST /express/orders/create-razorpay */
+// IST date string N days from now
+const istDatePlus = (n, now = new Date()) => new Date(now.getTime() + 5.5 * 3600 * 1000 + n * 86400000).toISOString().slice(0, 10);
+function validPrebookSlot(slot, meta, now = new Date()) {
+  if (!slot || !slot.date || !slot.label || slot.isQuick || /^quick/i.test(slot.label)) return false;
+  return slot.date >= istDatePlus(meta.minDays || 1, now) && slot.date <= istDatePlus(meta.maxDays || 3, now);
+}
 const createRazorpayOrder = async (req, res) => {
   try {
     const { deliveryAddress, notes, deliverySlot, couponCode } = req.body;
@@ -1151,6 +1158,11 @@ const createRazorpayOrder = async (req, res) => {
     const INSTR = ['leave_at_door', 'call_before', 'no_bell', 'hand_to_me', 'security'];
     const deliveryInstructions = (Array.isArray(req.body.deliveryInstructions) ? req.body.deliveryInstructions : []).filter(x => INSTR.includes(x));
     const priced = await priceCart(req.user._id, deliveryAddress, couponCode, req.body.group);
+    // Pre-book sub-store: only a future date inside the owner's window — never Quick Delivery or today
+    if (priced.groupMeta?.mode === 'prebook') {
+      const ok = validPrebookSlot(deliverySlot, priced.groupMeta);
+      if (!ok) return fail(res, 409, `This section is delivered by pre-booking. Please choose a delivery date ${priced.groupMeta.minDays === priced.groupMeta.maxDays ? `${priced.groupMeta.minDays} day(s) from today` : `between ${priced.groupMeta.minDays} and ${priced.groupMeta.maxDays} days from today`}.`);
+    }
     // A same-day window that has already started can't be promised — the customer must pick another slot / Quick Delivery
     if (deliverySlot) {
       const st = await ExpressStore.findById(priced.cart.store).select('deliverySlots').lean();
@@ -1566,7 +1578,7 @@ const getInvoice = async (req, res) => {
 };
 
 module.exports = {
-  clearCatalogueCache, getStoreCategories,
+  clearCatalogueCache, getStoreCategories, validPrebookSlot,
   getInvoice,
   getMyWallet, setRefundPreference, requestRefundToSource,
   trackVisit,

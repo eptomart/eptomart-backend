@@ -124,9 +124,10 @@ const setStoreConfig = async (req, res) => {
       const real = new Set((await ExpressSubStore.find({ _id: { $in: ids } }).select('_id').lean()).map(d => String(d._id)));
       const seen = new Set(); const list = [];
       const prevSep = new Map((cur.assignments || []).map(x => [String(x.subStore), x.separateCheckout]));
+      const prevDel = new Map((cur.assignments || []).map(x => [String(x.subStore), { deliveryMode: x.deliveryMode || 'same_day', prebookMinDays: x.prebookMinDays || 1, prebookMaxDays: x.prebookMaxDays || 3 }]));
       b.assignments.forEach((a, i) => {
         const id = String(a.subStore); if (!real.has(id) || seen.has(id)) return; seen.add(id);
-        list.push({ subStore: id, separateCheckout: typeof a.separateCheckout === 'boolean' ? a.separateCheckout : (a.separateCheckout === null ? null : (prevSep.get(id) ?? null)), isVisible: a.isVisible !== false, featured: !!a.featured, sortOrder: Number.isFinite(Number(a.sortOrder)) ? Math.round(Number(a.sortOrder)) : i, banner: url(a.banner), thumbnail: url(a.thumbnail) });
+        list.push({ subStore: id, ...(prevDel.get(id) || {}), separateCheckout: typeof a.separateCheckout === 'boolean' ? a.separateCheckout : (a.separateCheckout === null ? null : (prevSep.get(id) ?? null)), isVisible: a.isVisible !== false, featured: !!a.featured, sortOrder: Number.isFinite(Number(a.sortOrder)) ? Math.round(Number(a.sortOrder)) : i, banner: url(a.banner), thumbnail: url(a.thumbnail) });
       });
       dropped = (cur.assignments || []).map(a => String(a.subStore)).filter(id => !seen.has(id));
       next.assignments = list;

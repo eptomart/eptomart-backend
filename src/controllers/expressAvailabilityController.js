@@ -66,7 +66,8 @@ async function ownerView(storeId) {
     subStores: { enabled: !!cfg.enabled, items: (cfg.assignments || []).map(a => {
       const d = defs.find(x => String(x._id) === String(a.subStore)); if (!d) return null;
       return { _id: String(d._id), name: d.name, emoji: d.emoji, globalOff: d.isActive === false, visible: a.isVisible !== false,
-        separateCheckout: (a.separateCheckout ?? d.separateCheckout) === true, override: a.separateCheckout ?? null, defaultSeparate: !!d.separateCheckout };
+        separateCheckout: (a.separateCheckout ?? d.separateCheckout) === true || a.deliveryMode === 'prebook', override: a.separateCheckout ?? null, defaultSeparate: !!d.separateCheckout,
+        deliveryMode: a.deliveryMode || 'same_day', prebookMinDays: a.prebookMinDays || 1, prebookMaxDays: a.prebookMaxDays || 3 };
     }).filter(Boolean) },
   };
 }
@@ -88,6 +89,15 @@ exports.ownerSet = async (req, res) => {
         set['subStores.assignments.$[a].isVisible'] = !!b.subStore.visible;
       }
       if (b.subStore.separateCheckout !== undefined) set['subStores.assignments.$[a].separateCheckout'] = b.subStore.separateCheckout === null ? null : !!b.subStore.separateCheckout;
+      if (b.subStore.deliveryMode !== undefined) {
+        if (!['same_day', 'prebook'].includes(b.subStore.deliveryMode)) return fail(res, 400, 'Choose same-day or pre-book');
+        set['subStores.assignments.$[a].deliveryMode'] = b.subStore.deliveryMode;
+      }
+      if (b.subStore.prebookMinDays !== undefined || b.subStore.prebookMaxDays !== undefined) {
+        const mn = Math.min(14, Math.max(1, Math.round(Number(b.subStore.prebookMinDays) || 1)));
+        const mx = Math.min(30, Math.max(mn, Math.round(Number(b.subStore.prebookMaxDays) || mn)));
+        set['subStores.assignments.$[a].prebookMinDays'] = mn; set['subStores.assignments.$[a].prebookMaxDays'] = mx;
+      }
       if (!Object.keys(set).length) return fail(res, 400, 'Nothing to change');
       const r = await ExpressStore.updateOne({ _id: storeId, 'subStores.assignments.subStore': id }, { $set: set }, { arrayFilters: [{ 'a.subStore': id }] });
       if (!r.matchedCount && !r.n) return fail(res, 404, 'This sub-store is not set up for your store');

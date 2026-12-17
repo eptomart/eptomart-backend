@@ -21,6 +21,7 @@ router.get ('/active-stores',              ctrl.listActiveStores);
 router.get ('/stores/:storeId/eta',        ctrl.getStoreEta);
 router.get ('/stores/:storeId/catalogue',  ctrl.getCatalogue);
 router.get ('/stores/:storeId/online-catalogue', ctrl.getOnlineCatalogue);
+router.get ('/stores/:storeId/categories',       ctrl.getStoreCategories);
 router.get ('/stores/:storeId/online-catalogue/:productId', ctrl.getOnlineCatalogueItem);
 
 router.get   ('/cart',       protect, ctrl.getCart);

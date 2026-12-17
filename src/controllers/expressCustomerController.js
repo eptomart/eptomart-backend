@@ -577,6 +577,28 @@ function _startCatalogueWarmer() {
   }, 15000);
   _warmer.unref?.();
 }
+// Lightweight category list for the Categories tab — built from the (cached) catalogue, so it is instant and
+// always matches what the shop shows (store-hidden and Super-Admin-off categories already excluded).
+const getStoreCategories = async (req, res) => {
+  try {
+    const { storeId } = req.params;
+    const body = await ttlSwr(`express:cat:${storeId}`, 20000, 10 * 60 * 1000, () => _buildCatalogue(req));
+    const hidden = new Set((body.layout?.hiddenCategories || []).map(c => String(c).toLowerCase()));
+    const map = new Map();
+    for (const it of body.catalogue || []) {
+      const name = it.product.isCombo ? 'Combos' : (it.product.category || '');
+      if (!name || hidden.has(name.toLowerCase())) continue;
+      const e = map.get(name) || { name, count: 0, image: (body.layout?.categoryImages || {})[name] || null };
+      e.count += 1; if (!e.image && it.product.image) e.image = it.product.image; map.set(name, e);
+    }
+    const order = body.layout?.categoryOrder || [];
+    const cats = [...map.values()].sort((a, b) => { const ia = order.indexOf(a.name), ib = order.indexOf(b.name); return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || a.name.localeCompare(b.name); });
+    res.json({ success: true, store: body.store, categories: cats });
+  } catch (e) {
+    if (e.cap) return res.status(e.cap.code).json(e.cap.body);
+    console.error('[express.getStoreCategories]', e); res.status(500).json({ success: false, message: 'Failed to load categories' });
+  }
+};
 const getOnlineCatalogue = async (req, res) => {
   try {
     const { storeId } = req.params;
@@ -1544,7 +1566,7 @@ const getInvoice = async (req, res) => {
 };
 
 module.exports = {
-  clearCatalogueCache,
+  clearCatalogueCache, getStoreCategories,
   getInvoice,
   getMyWallet, setRefundPreference, requestRefundToSource,
   trackVisit,

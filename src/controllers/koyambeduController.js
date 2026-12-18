@@ -3194,7 +3194,7 @@ const getOrdersForPrinting = async (req, res) => {
     const [orders, total] = await Promise.all([
       KoyambeduOrder.find(filter)
         .populate('buyer', 'name phone')
-        .select('orderId placedAt createdAt orderStatus deliveryDate deliverySlot shippingAddress buyerLocation buyer items itemsOrdered packingProgress')
+        .select('orderId placedAt createdAt orderStatus deliveryDate deliverySlot deliverySlotKey cutoffCycle shippingAddress buyerLocation buyer items itemsOrdered packingProgress')
         .sort({ placedAt: -1, createdAt: -1 })
         .skip(skip)
         .limit(Number(limit))
@@ -3217,6 +3217,8 @@ const getOrdersForPrinting = async (req, res) => {
         orderStatus: o.orderStatus,
         deliveryDate: o.deliveryDate,
         deliverySlot: o.deliverySlot,
+        deliverySlotKey: o.deliverySlotKey || '',
+        deliveryDay: o.cutoffCycle || '',
         customerName: o.shippingAddress?.fullName || o.buyer?.name || '—',
         // Phone numbers are visible to Super Admin only; nobody else gets them from this endpoint.
         // (The printed slip / label never uses it either.)

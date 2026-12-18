@@ -71,10 +71,7 @@ function resolveCurrentPrice(product, item) {
   }
 
   if (activeVariants.length) {
-    const matchingVariant = activeVariants.find(v => {
-      if (!v.toQty) return qty >= v.fromQty;
-      return qty >= v.fromQty && qty <= v.toQty;
-    });
+    const matchingVariant = require('./variantPricingService').pickVariant(activeVariants, qty);
     if (matchingVariant?.finalPrice) return Number(matchingVariant.finalPrice);
   }
 

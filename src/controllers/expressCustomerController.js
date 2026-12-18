@@ -737,8 +737,17 @@ const getCatalogue = async (req, res) => {
 async function computeCartWeightKg(cart) {
   if (!cart?.items?.length) return 0;
   const productIds = cart.items.map(i => i.product);
-  const products = await ExpressProduct.find({ _id: { $in: productIds } }).lean();
+  let q = ExpressProduct.find({ _id: { $in: productIds } });
+  if (q && typeof q.populate === 'function') q = q.populate({ path: 'koyambeduProduct', select: 'images' });
+  const products = await q.lean();
   const byId = new Map(products.map(p => [String(p._id), p]));
+  // attach a display photo to each line (cart rows only store name/price/qty)
+  for (const item of cart.items) {
+    const p = byId.get(String(item.product));
+    if (!p) continue;
+    const kb = p.koyambeduProduct;
+    item.image = p.image || kb?.images?.find?.(i => i.isPrimary)?.url || kb?.images?.[0]?.url || null;
+  }
   return cart.items.reduce((sum, item) => {
     const product = byId.get(String(item.product));
     if (!product) return sum;
@@ -749,7 +758,7 @@ async function computeCartWeightKg(cart) {
 async function buildCartResponse(cart, config) {
   if (!cart) return { items: [], itemCount: 0, subtotal: 0, totalWeightKg: 0, largeOrderWarning: false };
   // weight, store info and checkout groups are independent → fetched together
-  const storeP = ExpressStore.findById(cart.store).select('name isPaused isActive subStores').lean().catch(() => null);
+  const storeP = ExpressStore.findById(cart.store).select('name isPaused isActive pauseMessage subStores closures shopLayout.hiddenCategories').lean().catch(() => null);
   const [weightRaw, storeDoc] = await Promise.all([computeCartWeightKg(cart), storeP]);
   const totalWeightKg = Math.round(weightRaw * 100) / 100;
   const subtotal = roundRupee(cart.items.reduce((sum, i) => sum + i.price * i.quantity, 0));
@@ -757,8 +766,12 @@ async function buildCartResponse(cart, config) {
   // The cart belongs to ONE store (the one its items were added from). Send the
   // name/hold state so the app can tell the customer when they are browsing a
   // different store than the one their cart (and checkout) is actually tied to.
-  let storeName = null, storeIsPaused = false;
-  if (storeDoc) { storeName = storeDoc.name; storeIsPaused = !!storeDoc.isPaused || !storeDoc.isActive; }
+  let storeName = null, storeIsPaused = false, storeClosedMessage = null;
+  if (storeDoc) { storeName = storeDoc.name; storeIsPaused = !!storeDoc.isPaused || !storeDoc.isActive; if (storeIsPaused) storeClosedMessage = storeDoc.pauseMessage || 'This store is closed right now. Your cart is saved — you can check out once it reopens.'; }
+  // Lines that can't be bought now (category / sub-store switched off, item unavailable) — with the owner's reason
+  let issues = new Map();
+  try { if (require('mongoose').connection.readyState === 1) issues = await require('../services/expressAvailability').cartIssues(cart.store, cart.items.map(i => i.product), storeDoc); } catch { /* optional */ }
+  for (const it of cart.items) { const m = issues.get(String(it.product)); if (m) it.issue = m; else delete it.issue; }
   // Checkout groups: items from a sub-store set to "separate checkout" are paid/delivered as their own order
   let groups = [{ key: 'main', name: 'Main shop', itemCount: cart.items.length, subtotal }];
   try {
@@ -779,7 +792,8 @@ async function buildCartResponse(cart, config) {
     store: cart.store,
     groups, splitCheckout: groups.length > 1,
     storeName,
-    storeIsPaused,
+    storeIsPaused, storeClosedMessage,
+    unavailableCount: issues.size,
     items: cart.items,
     // Number of DIFFERENT items in the cart (not the sum of quantities —
     // 2.5 kg of tomato is one item, not 2.5).
@@ -967,12 +981,11 @@ async function priceCart(userId, deliveryAddress, couponCode, group) {
     const err = new Error('Delivery address, name and phone are required.'); err.statusCode = 400; throw err;
   }
 
-  const config = await getMarginConfig();
+  const [config, store] = await Promise.all([getMarginConfig(), ExpressStore.findById(cart.store).lean()]);
   if (!config.isEnabled) {
     const err = new Error('Eptomart Express is currently unavailable.'); err.statusCode = 503; throw err;
   }
 
-  const store = await ExpressStore.findById(cart.store).lean();
   // Archived (soft-deleted) is the only truly terminal state — the store is
   // gone, not coming back. Everything else (the master isActive switch
   // flipped off, or a temporary isPaused hold) looks identical to a
@@ -1012,7 +1025,17 @@ async function priceCart(userId, deliveryAddress, couponCode, group) {
     throw err;
   }
 
-  const storeProducts = await ExpressStoreProduct.find({ store: cart.store, isAvailable: true, ...LIVE_FILTER })
+  // Only the products actually in the cart — loading the whole store catalogue here made every quote slow
+  const cartPids = cart.items.map(l => l.product);
+  const gmP = require('../services/expressAvailability').lineGroups(cart.store, cartPids);
+  try {
+    if (require('mongoose').connection.readyState === 1) {
+      const bad = await require('../services/expressAvailability').cartIssues(cart.store, cartPids, store);
+      const lines = cart.items.filter(l => bad.has(String(l.product)));
+      if (lines.length) { const err = new Error(lines.map(l => `${l.name} — ${bad.get(String(l.product))}`).join('. ') + '. Please remove these items to continue.'); err.statusCode = 409; err.unavailable = lines.map(l => String(l.product)); throw err; }
+    }
+  } catch (e) { if (e.unavailable) throw e; }
+  const storeProducts = await ExpressStoreProduct.find({ store: cart.store, product: { $in: cartPids }, isAvailable: true, ...LIVE_FILTER })
     .populate('product')
     .lean();
   const a88CoBoost = await require('../services/a88Service').stockBoost(cart.store, storeProducts.map(sp => sp.product?._id).filter(Boolean));
@@ -1027,7 +1050,7 @@ async function priceCart(userId, deliveryAddress, couponCode, group) {
   let totalWeightKg = 0;
   let itemsProcurementCost = 0;
   // Separate-checkout sub-stores: price only the chosen group's lines (other lines stay in the cart for their own checkout)
-  const gm = await require('../services/expressAvailability').lineGroups(cart.store, cart.items.map(l => l.product));
+  const gm = await gmP;
   const keys = [...new Set(cart.items.map(l => (gm.get(String(l.product)) || { key: 'main' }).key))];
   const chosen = group || (keys.length === 1 ? keys[0] : null);
   if (!chosen) { const err = new Error('Your cart has items that are checked out separately. Please choose which to check out first.'); err.statusCode = 409; err.needsGroup = true; throw err; }
@@ -1123,7 +1146,7 @@ const getQuote = async (req, res) => {
   } catch (err) {
     if (err.statusCode) {
       return res.status(err.statusCode).json({
-        success: false, message: err.message,
+        success: false, message: err.message, unavailable: err.unavailable || undefined,
         outOfRange: !!err.outOfRange, storePaused: !!err.storePaused, needsGroup: !!err.needsGroup,
         distanceKm: err.distanceKm, maxDeliveryDistanceKm: err.maxDeliveryDistanceKm, customOrderPhone: err.customOrderPhone,
       });

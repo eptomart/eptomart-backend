@@ -84,6 +84,8 @@ const expressStoreSchema = new mongoose.Schema({
     categoryOrder: { type: [String], default: [] },                                     // names, first = top
     hiddenCategories: { type: [String], default: [] },                                  // hidden from the shop
   },
+  // Why this store switched a category / sub-store off (predefined reason text, shown to customers who have it in the cart)
+  closures: { type: [{ _id: false, kind: String, key: String, reason: String, at: Date, by: String }], default: [] },
   // Soft-delete flag — archived stores never appear anywhere
   isArchived: { type: Boolean, default: false },
   // Per-store delivery slot configuration. Each store can enable/disable

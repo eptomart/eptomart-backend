@@ -135,10 +135,7 @@ const getLiveUnitPriceAndMinQty = (product, quantity, gradeKey) => {
   }
   let unitPrice = product.currentPrice || 0;
   if (activeVariants.length > 0) {
-    const matchingVariant = activeVariants.find(v => {
-      if (!v.toQty) return quantity >= v.fromQty;
-      return quantity >= v.fromQty && quantity <= v.toQty;
-    });
+    const matchingVariant = require('../utils/variantPricingService').pickVariant(activeVariants, quantity);
     if (matchingVariant?.finalPrice) unitPrice = matchingVariant.finalPrice;
   }
   return { unitPrice, minQty: product.minQty || 0 };
@@ -852,10 +849,7 @@ const updateCart = async (req, res) => {
     // Determine unit price from the matching variant tier (grade-aware)
     let unitPrice = product.currentPrice || 0;
     if (activeVariants.length > 0) {
-      const matchingVariant = activeVariants.find(v => {
-        if (!v.toQty) return qty >= v.fromQty;
-        return qty >= v.fromQty && qty <= v.toQty;
-      });
+      const matchingVariant = require('../utils/variantPricingService').pickVariant(activeVariants, qty);
       if (matchingVariant?.finalPrice) unitPrice = matchingVariant.finalPrice;
     }
 
@@ -6555,9 +6549,7 @@ const sellerAdminUpdateOrderStatus = async (req, res) => {
         // For variant products, find the tier matching ordered quantity
         if (product.variants?.length) {
           const qty = Number(item.orderedQty || item.quantity || 0);
-          const match = product.variants
-            .filter(v => qty >= Number(v.fromQty) && (v.toQty == null || qty <= Number(v.toQty)))
-            .sort((a, b) => Number(b.fromQty) - Number(a.fromQty))[0];
+          const match = require('../utils/variantPricingService').pickVariant(product.variants, qty);
           if (match?.finalPrice) currentPrice = match.finalPrice;
         }
 

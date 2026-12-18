@@ -179,7 +179,23 @@ function getLowestUnitPriceAcrossGrades(grades) {
   return min === Infinity ? 0 : min;
 }
 
+/**
+ * The price tier a quantity belongs to: the tier with the highest fromQty that is <= qty.
+ * Gaps between tiers (e.g. 29.5 between "10-29" and "30-99") take the lower tier, and a quantity
+ * below the first tier takes the first (most expensive per unit) tier. Never falls back to the
+ * cheapest/bulk price. Returns undefined only when there are no variants.
+ */
+function pickVariant(variants, qty) {
+  const list = (variants || []).filter(v => v && v.fromQty != null).sort((a, b) => Number(a.fromQty) - Number(b.fromQty));
+  if (!list.length) return undefined;
+  const q = Number(qty) || 0;
+  let pick = list[0];
+  for (const v of list) if (Number(v.fromQty) <= q) pick = v;
+  return pick;
+}
+
 module.exports = {
+  pickVariant,
   calculateVariantPricing,
   getHighestVariant,
   getLowestUnitPrice,

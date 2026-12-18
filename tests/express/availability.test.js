@@ -30,8 +30,11 @@ test('AV-04 owner can switch OFF a category (adds to hidden list) and nothing-to
   let upd; Store.updateOne = async (q, u) => { upd = u; return { matchedCount: 1 }; };
   Store.findById = () => chain({ shopLayout: { hiddenCategories: ['Flowers'] }, subStores: { enabled: false } });
   const ids = require('../../src/models/ExpressOnlineListing'); ids.find = () => chain([]); Cat.find = () => chain([]);
+  const Reason = require('../../src/models/ExpressClosureReason'); Reason.findOne = () => chain({ _id: ID(5), text: 'Closed today for a holiday' });
   let r = fakeRes(); await c.ownerSet({ manager: { store: ID(9), name: 'o' }, body: { category: { name: 'Flowers', visible: false } } }, r);
-  assert.deepEqual(upd, { $addToSet: { 'shopLayout.hiddenCategories': 'Flowers' } });
+  assert.equal(r.statusCode, 400);   // a reason is required
+  r = fakeRes(); await c.ownerSet({ manager: { store: ID(9), name: 'o' }, body: { category: { name: 'Flowers', visible: false }, reason: ID(5) } }, r);
+  assert.deepEqual(upd, { $push: { closures: { kind: 'category', key: 'Flowers', reason: 'Closed today for a holiday', at: upd.$push.closures.at, by: 'o' } } });
   r = fakeRes(); await c.ownerSet({ manager: { store: ID(9), name: 'o' }, body: {} }, r); assert.equal(r.statusCode, 400);
 });
 test('AV-05 admin set: sub-store default separate flag saved', async () => {
@@ -66,4 +69,25 @@ test('AV-08 effective group mode: same-day line wins; all-both widens; prebook s
   const b = groupMode([{ mode: 'both', minDays: 1, maxDays: 7 }, { mode: 'both', minDays: 2, maxDays: 5 }]);
   assert.deepEqual([b.mode, b.minDays, b.maxDays], ['both', 2, 5]);
   assert.equal(groupMode([{ mode: 'prebook', minDays: 1, maxDays: 3 }]).mode, 'prebook');
+});
+
+test('AV-09 only a predefined active reason is accepted (free text / unknown id rejected)', async () => {
+  const Reason = require('../../src/models/ExpressClosureReason');
+  Reason.findOne = () => chain(null);
+  assert.equal(await svc.resolveReason('just because'), null);
+  assert.equal(await svc.resolveReason(ID(7)), null);
+  Reason.findOne = () => chain({ text: 'Weather' });
+  assert.equal(await svc.resolveReason(ID(7)), 'Weather');
+});
+test('AV-10 cart lines in an off category / hidden sub-store get the reason message', async () => {
+  const P = require('../../src/models/ExpressProduct');
+  P.find = () => chain([{ _id: ID(1), category: 'Flowers' }, { _id: ID(2), category: 'Milk' }, { _id: ID(3), category: 'Eggs' }]);
+  SP.find = () => chain([{ product: ID(1) }, { product: ID(2), subStore: ID(8) }, { product: ID(3) }]);
+  Cat.find = () => chain([{ name: 'Eggs', offReason: 'No stock today' }]);
+  Def.find = () => chain([{ _id: ID(8), name: 'Dairy', isActive: true }]);
+  const store = { closures: [{ kind: 'category', key: 'Flowers', reason: 'Closed today for a holiday' }, { kind: 'subStore', key: ID(8), reason: 'Weather' }], shopLayout: { hiddenCategories: ['Flowers'] }, subStores: { assignments: [{ subStore: ID(8), isVisible: false }] } };
+  const m = await svc.cartIssues(ID(9), [ID(1), ID(2), ID(3)], store);
+  assert.equal(m.get(ID(1)), 'Flowers is not available today: Closed today for a holiday');
+  assert.equal(m.get(ID(2)), 'Dairy is not available today: Weather');
+  assert.equal(m.get(ID(3)), 'Eggs is not available today: No stock today');
 });

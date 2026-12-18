@@ -8,7 +8,7 @@ const ExpressCategory = require('../models/ExpressCategory');
 const ExpressSubStore = require('../models/ExpressSubStore');
 const ExpressStore = require('../models/ExpressStore');
 const ExpressOnlineListing = require('../models/ExpressOnlineListing');
-const { lc } = require('../services/expressAvailability');
+const { lc, listReasons, resolveReason } = require('../services/expressAvailability');
 
 const fail = (res, s, m) => res.status(s).json({ success: false, message: m });
 const isId = (v) => /^[a-f\d]{24}$/i.test(String(v || ''));
@@ -42,10 +42,13 @@ exports.adminGet = async (req, res) => {
 exports.adminSet = async (req, res) => {
   try {
     const b = req.body || {};
+    const turningOff = (b.category && b.category.isActive === false) || (b.subStore && b.subStore.isActive === false);
+    const reason = turningOff ? await resolveReason(b.reason) : null;
+    if (turningOff && !reason) return fail(res, 400, 'Please choose a reason for switching this off.');
     if (b.category && typeof b.category.name === 'string' && b.category.name.trim()) {
-      await ExpressCategory.updateOne({ store: null, name: b.category.name.trim() }, { $set: { isActive: !!b.category.isActive }, $setOnInsert: { createdBy: 'availability' } }, { upsert: true, collation: { locale: 'en', strength: 2 } });
+      await ExpressCategory.updateOne({ store: null, name: b.category.name.trim() }, { $set: { isActive: !!b.category.isActive, offReason: b.category.isActive ? null : reason }, $setOnInsert: { createdBy: 'availability' } }, { upsert: true, collation: { locale: 'en', strength: 2 } });
     } else if (b.subStore && isId(b.subStore.id)) {
-      const set = {}; if (b.subStore.isActive !== undefined) set.isActive = !!b.subStore.isActive; if (b.subStore.separateCheckout !== undefined) set.separateCheckout = !!b.subStore.separateCheckout;
+      const set = {}; if (b.subStore.isActive !== undefined) { set.isActive = !!b.subStore.isActive; set.offReason = b.subStore.isActive ? null : reason; } if (b.subStore.separateCheckout !== undefined) set.separateCheckout = !!b.subStore.separateCheckout;
       if (!Object.keys(set).length) return fail(res, 400, 'Nothing to change');
       if (!(await ExpressSubStore.findByIdAndUpdate(b.subStore.id, { $set: set }))) return fail(res, 404, 'Sub-store not found');
     } else return fail(res, 400, 'Nothing to change');
@@ -80,13 +83,17 @@ exports.ownerSet = async (req, res) => {
     const storeId = req.manager.store, b = req.body || {};
     if (b.category && typeof b.category.name === 'string') {
       const name = b.category.name.trim();
+      let reason = null;
+      if (!b.category.visible) { reason = await resolveReason(b.reason); if (!reason) return fail(res, 400, 'Please choose a reason for switching this off.'); }
       if (b.category.visible && (await ExpressCategory.exists({ store: null, name, isActive: false }).catch(() => null))) return fail(res, 403, 'This category is switched off by Eptomart for all stores.');
-      await ExpressStore.updateOne({ _id: storeId }, b.category.visible ? { $pull: { 'shopLayout.hiddenCategories': name } } : { $addToSet: { 'shopLayout.hiddenCategories': name } });
+      await ExpressStore.updateOne({ _id: storeId }, b.category.visible ? { $pull: { 'shopLayout.hiddenCategories': name, closures: { kind: 'category', key: name } } } : { $addToSet: { 'shopLayout.hiddenCategories': name } });
+      if (!b.category.visible) { await ExpressStore.updateOne({ _id: storeId }, { $pull: { closures: { kind: 'category', key: name } } }); await ExpressStore.updateOne({ _id: storeId }, { $push: { closures: { kind: 'category', key: name, reason, at: new Date(), by: req.manager.name || '' } } }); }
     } else if (b.subStore && isId(b.subStore.id)) {
-      const id = b.subStore.id, set = {};
+      const id = b.subStore.id, set = {}; let subReason = null;
       if (b.subStore.visible !== undefined) {
         if (b.subStore.visible && (await ExpressSubStore.exists({ _id: id, isActive: false }))) return fail(res, 403, 'This sub-store is switched off by Eptomart for all stores.');
         set['subStores.assignments.$[a].isVisible'] = !!b.subStore.visible;
+        if (!b.subStore.visible) { subReason = await resolveReason(b.reason); if (!subReason) return fail(res, 400, 'Please choose a reason for switching this off.'); }
       }
       if (b.subStore.separateCheckout !== undefined) set['subStores.assignments.$[a].separateCheckout'] = b.subStore.separateCheckout === null ? null : !!b.subStore.separateCheckout;
       if (b.subStore.deliveryMode !== undefined) {
@@ -101,9 +108,35 @@ exports.ownerSet = async (req, res) => {
       if (!Object.keys(set).length) return fail(res, 400, 'Nothing to change');
       const r = await ExpressStore.updateOne({ _id: storeId, 'subStores.assignments.subStore': id }, { $set: set }, { arrayFilters: [{ 'a.subStore': id }] });
       if (!r.matchedCount && !r.n) return fail(res, 404, 'This sub-store is not set up for your store');
+      if (b.subStore.visible !== undefined) {
+        await ExpressStore.updateOne({ _id: storeId }, { $pull: { closures: { kind: 'subStore', key: String(id) } } });
+        if (!b.subStore.visible) await ExpressStore.updateOne({ _id: storeId }, { $push: { closures: { kind: 'subStore', key: String(id), reason: subReason, at: new Date(), by: req.manager.name || '' } } });
+      }
     } else return fail(res, 400, 'Nothing to change');
     bustStore(storeId);
     try { const { ExpressAuditLog } = { ExpressAuditLog: require('../models/ExpressAuditLog') }; await ExpressAuditLog.create({ actorType: 'store_manager', actorName: req.manager.name, action: 'owner.availability', store: storeId, meta: b }); } catch { /* never break */ }
     return exports.ownerGet(req, res);
   } catch (e) { console.error('[availability.ownerSet]', e); fail(res, 500, 'Could not save'); }
+};
+
+// ── Predefined reasons (Super Admin manages; owners only pick) ──
+exports.reasonsList = async (req, res) => { try { res.json({ success: true, reasons: await listReasons(false) }); } catch (e) { fail(res, 500, 'Could not load reasons'); } };
+exports.ownerReasons = async (req, res) => { try { res.json({ success: true, reasons: await listReasons(true) }); } catch (e) { fail(res, 500, 'Could not load reasons'); } };
+exports.reasonSave = async (req, res) => {
+  try {
+    const R = require('../models/ExpressClosureReason'); const b = req.body || {};
+    if (req.params.id) {
+      const set = {}; if (typeof b.text === 'string' && b.text.trim()) set.text = b.text.trim().slice(0, 120); if (b.isActive !== undefined) set.isActive = !!b.isActive;
+      if (!Object.keys(set).length) return fail(res, 400, 'Nothing to change');
+      if (!(await R.findByIdAndUpdate(req.params.id, { $set: set }))) return fail(res, 404, 'Not found');
+    } else {
+      if (!String(b.text || '').trim()) return fail(res, 400, 'Enter the reason text');
+      await listReasons(false); await R.create({ text: String(b.text).trim().slice(0, 120), sortOrder: 99 });
+    }
+    res.json({ success: true, reasons: await listReasons(false) });
+  } catch (e) { console.error('[availability.reasonSave]', e); fail(res, 500, 'Could not save'); }
+};
+exports.reasonDelete = async (req, res) => {
+  try { await require('../models/ExpressClosureReason').findByIdAndDelete(req.params.id); res.json({ success: true, reasons: await listReasons(false) }); }
+  catch (e) { fail(res, 500, 'Could not delete'); }
 };

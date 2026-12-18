@@ -23,6 +23,10 @@ router.get   ('/activity/feed',                     protectAdmin, actCtrl.adminF
 const availCtrl = require('../controllers/expressAvailabilityController');
 router.get   ('/availability',                       protectAdmin, availCtrl.adminGet);
 router.patch ('/availability',                       protectAdmin, availCtrl.adminSet);
+router.get   ('/closure-reasons',                    protectAdmin, availCtrl.reasonsList);
+router.post  ('/closure-reasons',                    protectAdmin, availCtrl.reasonSave);
+router.patch ('/closure-reasons/:id',                protectAdmin, availCtrl.reasonSave);
+router.delete('/closure-reasons/:id',                protectAdmin, availCtrl.reasonDelete);
 router.get   ('/sub-stores',                         protectAdmin, subCtrl.listDefs);
 router.post  ('/sub-stores',                         protectAdmin, subCtrl.createDef);
 router.get   ('/sub-stores/report',                  protectAdmin, subCtrl.adminReport);

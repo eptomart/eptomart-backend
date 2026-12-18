@@ -64,6 +64,7 @@ const subCtrl = require('../controllers/expressSubStoreController');
 const avail = require('../controllers/expressAvailabilityController');
 router.get  ('/owner/availability',          ...ownerO, avail.ownerGet);
 router.patch('/owner/availability',          ...ownerO, avail.ownerSet);
+router.get  ('/owner/closure-reasons',       ...ownerO, avail.ownerReasons);
 router.get  ('/owner/sub-stores',           ...ownerO, subCtrl.ownerGet);
 router.get  ('/owner/sub-stores/products',  ...ownerO, subCtrl.ownerProducts);
 router.get  ('/owner/sub-stores/report',    ...ownerO, subCtrl.ownerReport);

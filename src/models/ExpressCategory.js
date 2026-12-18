@@ -9,6 +9,7 @@ const schema = new mongoose.Schema({
   image:     { type: String, default: null },   // category photo shown on the shop's tiles
   sortOrder: { type: Number, default: 0 },
   isActive:  { type: Boolean, default: true },
+  offReason: { type: String, default: null },   // predefined reason shown to customers while switched off
   createdBy: { type: String, default: null },
 }, { timestamps: true });
 

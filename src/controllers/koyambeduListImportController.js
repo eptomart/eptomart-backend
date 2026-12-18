@@ -54,7 +54,7 @@ function buildItem(product, qty, deliveryType, gradeKey) {
     resolvedGradeKey = grade.gradeKey; resolvedGradeName = grade.gradeName || grade.gradeKey; variants = grade.variants || [];
   }
   let unitPrice = product.currentPrice || 0;
-  const v = variants.find(x => (!x.toQty ? qty >= x.fromQty : qty >= x.fromQty && qty <= x.toQty));
+  const v = require('../utils/variantPricingService').pickVariant(variants, qty);
   if (v?.finalPrice) unitPrice = v.finalPrice;
   return { item: { product: product._id, seller: product.seller._id, name: product.name, unitPrice, unit: product.unit, quantity: qty, deliveryType, gradeKey: resolvedGradeKey, gradeName: resolvedGradeName } };
 }

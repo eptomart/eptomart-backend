@@ -45,4 +45,53 @@ function groupMode(metas) {
   return { mode: 'same_day' };
 }
 
-module.exports = { globallyOffCategories, lineGroups, groupMode, lc };
+const DEFAULT_REASONS = ['Closed today for a holiday', 'Fresh stock has not arrived today', 'Not available today due to weather', 'Quality check in progress', 'Temporarily unavailable — back soon'];
+async function listReasons(activeOnly = true) {
+  const R = require('../models/ExpressClosureReason');
+  let rows = await R.find(activeOnly ? { isActive: true } : {}).sort({ sortOrder: 1, createdAt: 1 }).lean();
+  if (!rows.length && !(await R.exists({}))) { await R.insertMany(DEFAULT_REASONS.map((text, i) => ({ text, sortOrder: i }))); rows = await R.find(activeOnly ? { isActive: true } : {}).sort({ sortOrder: 1, createdAt: 1 }).lean(); }
+  return rows;
+}
+// Resolve a chosen reason id to its text (must be an active predefined one) — null if invalid
+async function resolveReason(id) {
+  if (!/^[a-f\d]{24}$/i.test(String(id || ''))) return null;
+  const r = await require('../models/ExpressClosureReason').findOne({ _id: id, isActive: true }).lean();
+  return r ? r.text : null;
+}
+
+// Map(productId → customer-facing message) for cart lines that can't be bought right now, with the owner's reason.
+async function cartIssues(storeId, productIds, storeDoc) {
+  const out = new Map(); if (!productIds.length) return out;
+  const ExpressProduct = require('../models/ExpressProduct');
+  const store = storeDoc && storeDoc.closures !== undefined ? storeDoc : await ExpressStore.findById(storeId).select('closures shopLayout.hiddenCategories subStores').lean();
+  const [prods, sps, offCats] = await Promise.all([
+    ExpressProduct.find({ _id: { $in: productIds } }).select('category isCombo koyambeduProduct').populate({ path: 'koyambeduProduct', select: 'category', populate: { path: 'category', select: 'name' } }).lean(),
+    ExpressStoreProduct.find({ store: storeId, product: { $in: productIds } }).select('product subStore isAvailable stockQty').lean(),
+    ExpressCategory.find({ store: null, isActive: false }).select('name offReason').lean(),
+  ]);
+  const closures = store?.closures || [];
+  const closure = (kind, key) => closures.find(c => c.kind === kind && lc(c.key) === lc(key))?.reason;
+  const hidden = new Set((store?.shopLayout?.hiddenCategories || []).map(lc));
+  const offMap = new Map(offCats.map(c => [lc(c.name), c.offReason]));
+  const spBy = new Map(sps.map(x => [String(x.product), x]));
+  const subIds = [...new Set(sps.map(x => x.subStore).filter(Boolean).map(String))];
+  const defs = subIds.length ? await ExpressSubStore.find({ _id: { $in: subIds } }).select('name isActive offReason').lean() : [];
+  const assign = new Map((store?.subStores?.assignments || []).map(a => [String(a.subStore), a]));
+  const why = (r) => r ? `: ${r}` : '';
+  for (const p of prods) {
+    const id = String(p._id), sp = spBy.get(id);
+    const cat = p.isCombo ? 'Combos' : (p.category || p.koyambeduProduct?.category?.name || '');
+    const cl = lc(cat);
+    if (cl && offMap.has(cl)) { out.set(id, `${cat} is not available today${why(offMap.get(cl))}`); continue; }
+    if (cl && hidden.has(cl)) { out.set(id, `${cat} is not available today${why(closure('category', cat))}`); continue; }
+    if (sp?.subStore) {
+      const d = defs.find(x => String(x._id) === String(sp.subStore)), a = assign.get(String(sp.subStore));
+      if (d && d.isActive === false) { out.set(id, `${d.name} is not available today${why(d.offReason)}`); continue; }
+      if (d && a && a.isVisible === false) { out.set(id, `${d.name} is not available today${why(closure('subStore', d._id))}`); continue; }
+    }
+    if (sp && (sp.isAvailable === false)) { out.set(id, 'This item is not available right now'); continue; }
+  }
+  return out;
+}
+
+module.exports = { globallyOffCategories, lineGroups, groupMode, lc, listReasons, resolveReason, cartIssues };

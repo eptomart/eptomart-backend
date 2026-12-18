@@ -804,8 +804,12 @@ const updateCart = async (req, res) => {
     return res.json({ success: true, cart: cartObj });
   }
 
-  const product = await KoyambeduProduct.findOne({ _id: productId, isActive: true, isAvailable: true })
-    .populate('seller', '_id status isActive');
+  // product and the customer's cart are independent → fetched together
+  const cartP = KoyambeduCart.findOne({ user: req.user._id });
+  const [product, cartEarly] = await Promise.all([
+    KoyambeduProduct.findOne({ _id: productId, isActive: true, isAvailable: true }).populate('seller', '_id status isActive'),
+    cartP,
+  ]);
   if (!product) return res.status(404).json({ success: false, message: 'Product not found or unavailable' });
   if (product.seller?.status !== 'approved' || !product.seller?.isActive) {
     return res.status(400).json({ success: false, message: 'Seller not available' });
@@ -831,7 +835,7 @@ const updateCart = async (req, res) => {
     activeVariants    = grade.variants || [];
   }
 
-  let cart = await KoyambeduCart.findOne({ user: req.user._id });
+  let cart = cartEarly;
   if (!cart) cart = new KoyambeduCart({ user: req.user._id, items: [] });
 
   // For graded products: match on product + gradeKey; otherwise match on product only

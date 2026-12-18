@@ -6,7 +6,8 @@
 const express = require('express');
 const router  = express.Router();
 const { protect, optionalAuth } = require('../middleware/auth');
-const { protectAdmin }          = require('../middleware/adminAuth');
+const { protectAdmin, protectSuperAdmin } = require('../middleware/adminAuth');
+const adminCtl = require('../controllers/couponAdminController');
 const EptoFreshCoupon  = require('../models/EptoFreshCoupon');
 const { forUser } = require('../utils/couponUser');
 const KoyambeduSeller  = require('../models/KoyambeduSeller');
@@ -202,16 +203,10 @@ router.get('/my-requests', protect, async (req, res) => {
  * GET /api/coupon/admin/all
  * Returns all coupons, newest first. Optional ?status=pending|approved|admin_created
  */
-router.get('/admin/all', protectAdmin, async (req, res) => {
-  try {
-    const filter = {};
-    if (req.query.status) filter.requestStatus = req.query.status;
-    const coupons = await EptoFreshCoupon.find(filter).sort({ createdAt: -1 }).lean();
-    res.json({ success: true, coupons });
-  } catch (err) {
-    res.status(500).json({ success: false, message: 'Failed to fetch coupons' });
-  }
-});
+router.get('/admin/all', protectAdmin, adminCtl.list);
+router.get('/admin/redemptions', protectAdmin, adminCtl.redemptions);
+router.post('/admin/bulk-delete', protectSuperAdmin, adminCtl.bulkDelete);
+router.post('/admin/bulk-active', protectAdmin, adminCtl.bulkActive);
 
 /**
  * POST /api/coupon/admin/create

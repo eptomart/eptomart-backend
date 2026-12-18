@@ -316,6 +316,23 @@ router.post('/admin/cart-import/parse',    protectAdmin, listImport.uploadMiddle
 router.get ('/admin/cart-import/products', protectAdmin, listImport.searchProducts);
 router.post('/admin/cart-import/apply',    protectAdmin, listImport.apply);
 router.post('/admin/products/quick-add',   protectSuperAdmin, ctrl.adminQuickAddProduct);
+// ── Procurement Manager portal (own login; sees ONLY procurement + order printing, never phone numbers) ──
+const procPortal = require('../controllers/koyambeduProcurementPortalController');
+const { authLimiter } = require('../middleware/rateLimiter');
+router.post  ('/procurement-portal/login', authLimiter, procPortal.login);
+router.get   ('/procurement-portal/me',                                  procPortal.protectProcurementManager, procPortal.me);
+router.get   ('/procurement-portal/report',                              procPortal.protectProcurementManager, procPortal.report);
+router.patch ('/procurement-portal/report/item',                         procPortal.protectProcurementManager, ctrl.adminUpdateProcurementItem);
+router.patch ('/procurement-portal/report/bulk',                         procPortal.protectProcurementManager, ctrl.adminBulkUpdateProcurementItems);
+router.post  ('/procurement-portal/report/share',                        procPortal.protectProcurementManager, ctrl.adminShareProcurement);
+router.get   ('/procurement-portal/orders/print-list',                   procPortal.protectProcurementManager, ctrl.getOrdersForPrinting);
+router.post  ('/procurement-portal/orders/:orderId/packing/mark-printed', procPortal.protectProcurementManager, ctrl.markItemsPrinted);
+router.post  ('/procurement-portal/orders/:orderId/packing/reset',        procPortal.protectProcurementManager, ctrl.resetPackingProgress);
+// Super Admin manages the procurement managers
+router.get   ('/admin/procurement-managers',        protectSuperAdmin, procPortal.adminList);
+router.post  ('/admin/procurement-managers',        protectSuperAdmin, procPortal.adminCreate);
+router.patch ('/admin/procurement-managers/:id',    protectSuperAdmin, procPortal.adminUpdate);
+router.delete('/admin/procurement-managers/:id',    protectSuperAdmin, procPortal.adminDelete);
 router.get  ('/admin/procurers',                                      protectAdmin,      ctrl.adminListProcurers);
 router.post ('/admin/procurers',                                      protectAdmin,      ctrl.adminAddProcurer);
 router.delete('/admin/procurers',                                    protectAdmin,      ctrl.adminDeleteProcurer);

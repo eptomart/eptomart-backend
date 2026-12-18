@@ -3179,10 +3179,12 @@ const adminCustomerGlance = async (req, res) => {
  */
 const getOrdersForPrinting = async (req, res) => {
   try {
-    const { dateFrom, dateTo, status, page = 1, limit = 50 } = req.query;
+    const { dateFrom, dateTo, status, page = 1, limit = 50, deliveryDate } = req.query;
     const filter = {};
     if (status) filter.orderStatus = status;
-    if (dateFrom || dateTo) {
+    // Procurement portal: pick orders by DELIVERY date (the cutoff cycle, same grouping as the procurement list)
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(deliveryDate || ''))) filter.cutoffCycle = String(deliveryDate);
+    if ((dateFrom || dateTo) && !filter.cutoffCycle) {
       filter.placedAt = {};
       if (dateFrom) filter.placedAt.$gte = new Date(`${dateFrom}T00:00:00`);
       if (dateTo)   filter.placedAt.$lte = new Date(`${dateTo}T23:59:59.999`);

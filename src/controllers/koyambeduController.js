@@ -138,7 +138,10 @@ const getLiveUnitPriceAndMinQty = (product, quantity, gradeKey) => {
     const matchingVariant = require('../utils/variantPricingService').pickVariant(activeVariants, quantity);
     if (matchingVariant?.finalPrice) unitPrice = matchingVariant.finalPrice;
   }
-  return { unitPrice, minQty: product.minQty || 0 };
+  // The minimum is the ACTIVE GRADE's own first tier (Premium may start at 5 kg while Economy starts at 1 kg),
+  // not the product-wide minQty, which only reflects one of them.
+  const tierMin = require('../utils/variantPricingService').minQtyOfVariants(activeVariants);
+  return { unitPrice, minQty: tierMin != null ? tierMin : (product.minQty || 0) };
 };
 
 /** Delivery charge based on total weight */
@@ -844,7 +847,10 @@ const updateCart = async (req, res) => {
     if (idx > -1) cart.items.splice(idx, 1);
   } else {
     const maxQtyVal = (product.maxQty != null) ? product.maxQty : Infinity;
-    const qty = Math.min(maxQtyVal, qtyNum);
+    // A NEW line can never start below the grade's minimum (e.g. Premium 5 kg); reductions of an existing line are
+    // left alone here and flagged at cart/checkout instead.
+    const tierMin = idx === -1 ? require('../utils/variantPricingService').minQtyOfVariants(activeVariants) : null;
+    const qty = Math.min(maxQtyVal, tierMin != null ? Math.max(qtyNum, tierMin) : qtyNum);
 
     // Determine unit price from the matching variant tier (grade-aware)
     let unitPrice = product.currentPrice || 0;

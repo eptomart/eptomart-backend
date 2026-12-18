@@ -194,8 +194,14 @@ function pickVariant(variants, qty) {
   return pick;
 }
 
+/** Smallest orderable quantity of a tier list (lowest fromQty), or null when there are no tiers. */
+function minQtyOfVariants(variants) {
+  const f = (variants || []).map(v => Number(v?.fromQty)).filter(n => Number.isFinite(n) && n > 0);
+  return f.length ? Math.min(...f) : null;
+}
+
 module.exports = {
-  pickVariant,
+  pickVariant, minQtyOfVariants,
   calculateVariantPricing,
   getHighestVariant,
   getLowestUnitPrice,

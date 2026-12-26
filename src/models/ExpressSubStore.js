@@ -17,6 +17,11 @@ const schema = new mongoose.Schema({
   isActive:    { type: Boolean, default: true },  // master on/off for this sub-store everywhere
   askGiftMessage: { type: Boolean, default: false },  // checkout shows a "gift message / card note" box for orders from this sub-store
   separateCheckout: { type: Boolean, default: false }, // true = items from this sub-store are paid/delivered as their OWN order (default for every store; a store can override)
+  // DEFAULT delivery rule for this sub-store at every store (a store can still override its own assignment).
+  // same_day = normal same-day / slot delivery · prebook = future date only (same-day OFF) · both = customer chooses.
+  deliveryMode:   { type: String, enum: ['same_day', 'prebook', 'both'], default: 'same_day' },
+  prebookMinDays: { type: Number, default: 1, min: 1, max: 14 },   // earliest delivery: N days after the order day (2 = order today → earliest slot is 2 days later)
+  prebookMaxDays: { type: Number, default: 3, min: 1, max: 30 },   // furthest delivery date
   createdBy:   { type: String, default: '' },
 }, { timestamps: true });
 

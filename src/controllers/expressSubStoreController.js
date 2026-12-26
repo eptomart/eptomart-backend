@@ -46,6 +46,15 @@ const cleanDef = (b, partial = false) => {
   if (b.isActive !== undefined) o.isActive = !!b.isActive;
   if (b.separateCheckout !== undefined) o.separateCheckout = !!b.separateCheckout;
   if (b.askGiftMessage !== undefined) o.askGiftMessage = !!b.askGiftMessage;
+  if (b.deliveryMode !== undefined) {
+    if (!['same_day', 'prebook', 'both'].includes(b.deliveryMode)) return { error: 'Choose same-day, pre-book or both' };
+    o.deliveryMode = b.deliveryMode;
+  }
+  if (b.prebookMinDays !== undefined || b.prebookMaxDays !== undefined) {
+    const mn = Math.min(14, Math.max(1, Math.round(Number(b.prebookMinDays) || 1)));
+    const mx = Math.min(30, Math.max(mn, Math.round(Number(b.prebookMaxDays) || mn)));
+    o.prebookMinDays = mn; o.prebookMaxDays = mx;
+  }
   return { o };
 };
 
@@ -64,8 +73,18 @@ const updateDef = async (req, res) => {
     const d = await ExpressSubStore.findById(req.params.id); if (!d) return fail(res, 404, 'Sub-store not found');
     if (o.name && o.name !== d.name) o.slug = await uniqueSlug(o.name, d._id);
     Object.assign(d, o); await d.save();
+    // "Apply to all stores now": push this sub-store's delivery rule onto every store that already uses it
+    let applied = 0;
+    if ((req.body || {}).applyToAll === true) {
+      const r = await ExpressStore.updateMany(
+        { 'subStores.assignments.subStore': d._id },
+        { $set: { 'subStores.assignments.$[a].deliveryMode': d.deliveryMode || 'same_day', 'subStores.assignments.$[a].prebookMinDays': d.prebookMinDays || 1, 'subStores.assignments.$[a].prebookMaxDays': Math.max(d.prebookMinDays || 1, d.prebookMaxDays || 3) } },
+        { arrayFilters: [{ 'a.subStore': d._id }] },
+      );
+      applied = r.modifiedCount ?? r.nModified ?? 0;
+    }
     const stores = await ExpressStore.find({ 'subStores.assignments.subStore': d._id }).select('_id').lean(); stores.forEach(s => bust(s._id));
-    res.json({ success: true, subStore: d });
+    res.json({ success: true, subStore: d, applied });
   } catch (e) { console.error('[subStore.update]', e.message); fail(res, 500, 'Could not update the sub-store'); }
 };
 
@@ -122,13 +141,15 @@ const setStoreConfig = async (req, res) => {
     if (Array.isArray(b.assignments)) {
       if (b.assignments.length > 30) return fail(res, 400, 'At most 30 sub-stores per store');
       const ids = [...new Set(b.assignments.map(a => String(a.subStore)).filter(isId))];
-      const real = new Set((await ExpressSubStore.find({ _id: { $in: ids } }).select('_id').lean()).map(d => String(d._id)));
+      const defDocs = await ExpressSubStore.find({ _id: { $in: ids } }).select('_id deliveryMode prebookMinDays prebookMaxDays').lean();
+      const real = new Set(defDocs.map(d => String(d._id)));
+      const defRule = new Map(defDocs.map(d => [String(d._id), { deliveryMode: d.deliveryMode || 'same_day', prebookMinDays: d.prebookMinDays || 1, prebookMaxDays: Math.max(d.prebookMinDays || 1, d.prebookMaxDays || 3) }]));
       const seen = new Set(); const list = [];
       const prevSep = new Map((cur.assignments || []).map(x => [String(x.subStore), x.separateCheckout]));
       const prevDel = new Map((cur.assignments || []).map(x => [String(x.subStore), { deliveryMode: x.deliveryMode || 'same_day', prebookMinDays: x.prebookMinDays || 1, prebookMaxDays: x.prebookMaxDays || 3 }]));
       b.assignments.forEach((a, i) => {
         const id = String(a.subStore); if (!real.has(id) || seen.has(id)) return; seen.add(id);
-        list.push({ subStore: id, ...(prevDel.get(id) || {}), separateCheckout: typeof a.separateCheckout === 'boolean' ? a.separateCheckout : (a.separateCheckout === null ? null : (prevSep.get(id) ?? null)), isVisible: a.isVisible !== false, featured: !!a.featured, sortOrder: Number.isFinite(Number(a.sortOrder)) ? Math.round(Number(a.sortOrder)) : i, banner: url(a.banner), thumbnail: url(a.thumbnail) });
+        list.push({ subStore: id, ...(prevDel.get(id) || defRule.get(id) || {}), separateCheckout: typeof a.separateCheckout === 'boolean' ? a.separateCheckout : (a.separateCheckout === null ? null : (prevSep.get(id) ?? null)), isVisible: a.isVisible !== false, featured: !!a.featured, sortOrder: Number.isFinite(Number(a.sortOrder)) ? Math.round(Number(a.sortOrder)) : i, banner: url(a.banner), thumbnail: url(a.thumbnail) });
       });
       dropped = (cur.assignments || []).map(a => String(a.subStore)).filter(id => !seen.has(id));
       next.assignments = list;

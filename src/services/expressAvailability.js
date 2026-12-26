@@ -14,9 +14,19 @@ async function globallyOffCategories() {
 }
 
 // Map(productId → { key, name }) — key is 'main' unless the product sits in a sub-store that checks out separately at this store.
+// The main shop's own delivery rule (same_day | prebook | both + earliest/latest day)
+function mainMeta(store) {
+  const md = store?.mainDelivery || {};
+  const mode = ['prebook', 'both'].includes(md.mode) ? md.mode : 'same_day';
+  const minDays = Math.min(14, Math.max(1, Math.round(Number(md.minDays) || 1)));
+  const maxDays = Math.min(30, Math.max(minDays, Math.round(Number(md.maxDays) || 3)));
+  return { key: 'main', name: 'Main shop', mode, minDays, maxDays };
+}
+
 async function lineGroups(storeId, productIds, storeDoc) {
-  const out = new Map(); productIds.forEach(id => out.set(String(id), { key: 'main', name: 'Main shop', mode: 'same_day' }));
-  const store = storeDoc && storeDoc.subStores !== undefined ? storeDoc : await ExpressStore.findById(storeId).select('subStores').lean();
+  const store = storeDoc && storeDoc.subStores !== undefined && storeDoc.mainDelivery !== undefined ? storeDoc : await ExpressStore.findById(storeId).select('subStores mainDelivery').lean();
+  const mm = mainMeta(store);
+  const out = new Map(); productIds.forEach(id => out.set(String(id), { ...mm }));
   const cfg = store?.subStores;
   if (!cfg?.enabled || !(cfg.assignments || []).length) return out;
   const sps = await ExpressStoreProduct.find({ store: storeId, product: { $in: productIds }, subStore: { $ne: null } }).select('product subStore').lean();
@@ -30,6 +40,7 @@ async function lineGroups(storeId, productIds, storeDoc) {
     const both = a.deliveryMode === 'both';          // customer may choose same-day OR a future date
     const meta = { gift: d.askGiftMessage === true, mode: prebook ? 'prebook' : both ? 'both' : 'same_day', minDays: a.prebookMinDays || 1, maxDays: Math.max(a.prebookMinDays || 1, a.prebookMaxDays || 3) };
     if (prebook || (a.separateCheckout ?? d.separateCheckout) === true) out.set(String(sp.product), { key: String(d._id), name: d.name, ...meta });
+    else if (mm.mode !== 'same_day' && !both) out.set(String(sp.product), { key: 'sameday', name: 'Same-day items', ...meta });   // main shop is pre-order: same-day sub-store items must not be held back with it
     else if (both) out.set(String(sp.product), { key: 'main', name: 'Main shop', ...meta });   // stays with the main cart; it only widens the date choices when EVERYTHING in the group allows it
   }
   return out;
@@ -94,4 +105,4 @@ async function cartIssues(storeId, productIds, storeDoc) {
   return out;
 }
 
-module.exports = { globallyOffCategories, lineGroups, groupMode, lc, listReasons, resolveReason, cartIssues };
+module.exports = { globallyOffCategories, lineGroups, mainMeta, groupMode, lc, listReasons, resolveReason, cartIssues };

@@ -758,7 +758,7 @@ async function computeCartWeightKg(cart) {
 async function buildCartResponse(cart, config) {
   if (!cart) return { items: [], itemCount: 0, subtotal: 0, totalWeightKg: 0, largeOrderWarning: false };
   // weight, store info and checkout groups are independent → fetched together
-  const storeP = ExpressStore.findById(cart.store).select('name isPaused isActive pauseMessage subStores closures shopLayout.hiddenCategories').lean().catch(() => null);
+  const storeP = ExpressStore.findById(cart.store).select('name isPaused isActive pauseMessage subStores mainDelivery closures shopLayout.hiddenCategories').lean().catch(() => null);
   const [weightRaw, storeDoc] = await Promise.all([computeCartWeightKg(cart), storeP]);
   const totalWeightKg = Math.round(weightRaw * 100) / 100;
   const subtotal = roundRupee(cart.items.reduce((sum, i) => sum + i.price * i.quantity, 0));

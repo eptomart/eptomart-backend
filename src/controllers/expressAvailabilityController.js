@@ -8,7 +8,15 @@ const ExpressCategory = require('../models/ExpressCategory');
 const ExpressSubStore = require('../models/ExpressSubStore');
 const ExpressStore = require('../models/ExpressStore');
 const ExpressOnlineListing = require('../models/ExpressOnlineListing');
-const { lc, listReasons, resolveReason } = require('../services/expressAvailability');
+const { lc, listReasons, resolveReason, mainMeta } = require('../services/expressAvailability');
+
+// Validate a main-shop delivery rule body → { mode, minDays, maxDays } or { error }
+const cleanMain = (m) => {
+  if (!['same_day', 'prebook', 'both'].includes(m.mode)) return { error: 'Choose same-day, pre-orders only or both' };
+  const mn = Math.min(14, Math.max(1, Math.round(Number(m.minDays) || 1)));
+  const mx = Math.min(30, Math.max(mn, Math.round(Number(m.maxDays) || 3)));
+  return { v: { mode: m.mode, minDays: mn, maxDays: mx } };
+};
 
 const fail = (res, s, m) => res.status(s).json({ success: false, message: m });
 const isId = (v) => /^[a-f\d]{24}$/i.test(String(v || ''));
@@ -36,12 +44,21 @@ exports.adminGet = async (req, res) => {
     const [names, shared, subs] = await Promise.all([categoryNames(null), ExpressCategory.find({ store: null }).select('name isActive').lean(), ExpressSubStore.find({}).sort({ sortOrder: 1, name: 1 }).select('name emoji isActive separateCheckout').lean()]);
     const off = new Set(shared.filter(c => c.isActive === false).map(c => lc(c.name)));
     const all = [...new Set([...names, ...shared.map(c => c.name)])].sort((a, b) => a.localeCompare(b));
-    res.json({ success: true, categories: all.map(n => ({ name: n, isActive: !off.has(lc(n)) })), subStores: subs.map(s => ({ _id: s._id, name: s.name, emoji: s.emoji, isActive: s.isActive !== false, separateCheckout: !!s.separateCheckout })) });
+    const stores = await ExpressStore.find({ isArchived: { $ne: true } }).select('mainDelivery').lean();
+    const metas = stores.map(mainMeta); const first = metas[0] || mainMeta(null);
+    const mainDelivery = { ...first, mixed: metas.some(m => m.mode !== first.mode || m.minDays !== first.minDays || m.maxDays !== first.maxDays), stores: metas.length };
+    res.json({ success: true, mainDelivery, categories: all.map(n => ({ name: n, isActive: !off.has(lc(n)) })), subStores: subs.map(s => ({ _id: s._id, name: s.name, emoji: s.emoji, isActive: s.isActive !== false, separateCheckout: !!s.separateCheckout })) });
   } catch (e) { console.error('[availability.adminGet]', e); fail(res, 500, 'Could not load switches'); }
 };
 exports.adminSet = async (req, res) => {
   try {
     const b = req.body || {};
+    if (b.mainDelivery) {   // ONE switch for every store's main shop: same-day off → pre-orders only
+      const { v, error } = cleanMain(b.mainDelivery); if (error) return fail(res, 400, error);
+      await ExpressStore.updateMany({}, { $set: { mainDelivery: v } });
+      bustAll();
+      return exports.adminGet(req, res);
+    }
     const turningOff = (b.category && b.category.isActive === false) || (b.subStore && b.subStore.isActive === false);
     const reason = turningOff ? await resolveReason(b.reason) : null;
     if (turningOff && !reason) return fail(res, 400, 'Please choose a reason for switching this off.');
@@ -59,12 +76,13 @@ exports.adminSet = async (req, res) => {
 
 // ── Store admin (owner, or Super Admin acting as the store) ──
 async function ownerView(storeId) {
-  const [store, names, shared] = await Promise.all([ExpressStore.findById(storeId).select('shopLayout.hiddenCategories subStores').lean(), categoryNames(storeId), ExpressCategory.find({ store: null, isActive: false }).select('name').lean()]);
+  const [store, names, shared] = await Promise.all([ExpressStore.findById(storeId).select('shopLayout.hiddenCategories subStores mainDelivery').lean(), categoryNames(storeId), ExpressCategory.find({ store: null, isActive: false }).select('name').lean()]);
   if (!store) return null;
   const off = new Set(shared.map(c => lc(c.name))), hidden = new Set((store.shopLayout?.hiddenCategories || []).map(lc));
   const cfg = store.subStores || {};
   const defs = cfg.enabled ? await ExpressSubStore.find({ _id: { $in: (cfg.assignments || []).map(a => a.subStore) } }).lean() : [];
   return {
+    mainDelivery: mainMeta(store),
     categories: names.map(n => ({ name: n, globalOff: off.has(lc(n)), visible: !hidden.has(lc(n)) })),
     subStores: { enabled: !!cfg.enabled, items: (cfg.assignments || []).map(a => {
       const d = defs.find(x => String(x._id) === String(a.subStore)); if (!d) return null;
@@ -81,6 +99,12 @@ exports.ownerGet = async (req, res) => {
 exports.ownerSet = async (req, res) => {
   try {
     const storeId = req.manager.store, b = req.body || {};
+    if (b.mainDelivery) {
+      const { v, error } = cleanMain(b.mainDelivery); if (error) return fail(res, 400, error);
+      await ExpressStore.updateOne({ _id: storeId }, { $set: { mainDelivery: v } });
+      bustStore(storeId);
+      return exports.ownerGet(req, res);
+    }
     if (b.category && typeof b.category.name === 'string') {
       const name = b.category.name.trim();
       let reason = null;

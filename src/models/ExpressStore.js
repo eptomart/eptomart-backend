@@ -153,6 +153,13 @@ const expressStoreSchema = new mongoose.Schema({
   // Multi-category SUB-STORES inside this store (Proteins, Flowers, Fruits & Vegetables…). Off by default, so every
   // existing store behaves exactly as before. Definitions live in ExpressSubStore; this is the per-store switch,
   // layout and the list of sub-stores this store may use (with its own order / banner overrides).
+  // Delivery rule for the MAIN shop (items not inside a sub-store). same_day = today's slots / Quick Delivery (default) ·
+  // prebook = same-day OFF, customers pick a future date ≥ minDays away · both = customer chooses.
+  mainDelivery: {
+    mode:    { type: String, enum: ['same_day', 'prebook', 'both'], default: 'same_day' },
+    minDays: { type: Number, default: 1, min: 1, max: 14 },
+    maxDays: { type: Number, default: 3, min: 1, max: 30 },
+  },
   subStores: {
     enabled: { type: Boolean, default: false },
     layout: { type: String, enum: ['cards', 'banners', 'grid'], default: 'cards' },

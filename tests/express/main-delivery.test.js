@@ -41,3 +41,19 @@ test('MD-04 owner can set it; invalid mode rejected; admin switch updates every 
   r = fakeRes(); await avail.adminSet({ body: { mainDelivery: { mode: 'prebook', minDays: 3 } } }, r);
   assert.deepEqual(all.q, {}); assert.equal(all.u.$set.mainDelivery.minDays, 3);
 });
+
+test('AL-01 store alerts also reach the owner/manager login numbers (not only the Team & Alerts list)', async () => {
+  const Mgr = require('../../src/models/ExpressStoreManager');
+  const sendWA = require('../../src/utils/sendWhatsApp');
+  const sent = []; const orig = { t: sendWA.sendTemplateWhatsApp, m: sendWA.sendMetaWhatsApp };
+  sendWA.sendTemplateWhatsApp = async (phone) => { sent.push(phone); return { success: true }; };
+  sendWA.sendMetaWhatsApp = async (phone) => { sent.push(phone); return { success: true }; };
+  process.env.META_WHATSAPP_STATUS_TEMPLATE = 'tpl';
+  Store.findById = () => chain({ name: 'Test', notifyPhones: ['91 98765 43210'] });
+  Mgr.find = () => chain([{ phone: '9000000001' }, { phone: '9876543210' }]);   // owner + a duplicate of the alert list number
+  const cust = require('../../src/controllers/expressCustomerController');
+  await cust.notifyExpressStoreTeam({ store: ID(1), orderId: 'EX1', items: [], pricing: { total: 10 }, deliveryAddress: {}, deliverySlot: { date: '2026-12-29', label: '4 PM - 6 PM' } }, 'new');
+  const last10 = [...new Set(sent.map(p => String(p).replace(/\D/g, '').slice(-10)))].sort();
+  assert.deepEqual(last10, ['9000000001', '9876543210']);   // owner + alert-list number, de-duplicated
+  sendWA.sendTemplateWhatsApp = orig.t; sendWA.sendMetaWhatsApp = orig.m;
+});

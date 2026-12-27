@@ -167,6 +167,8 @@ async function notifyExpressBuyer(order, status) {
 // messaged the business number in the last 24h.
 const EXPRESS_ADMIN_WHATSAPP_DEFAULT = '9500050027';
 // Exact pin the customer dropped, as plain coordinates (e.g. "13.082700, 80.270700") — shown/sent instead of a map link
+// Chosen delivery slot as text for alerts (e.g. "2026-12-29 · 4:00 PM - 6:00 PM")
+const slotLine = (order) => { const sl = order?.deliverySlot || {}; return [sl.date, sl.label].filter(Boolean).join(' · '); };
 const pinCoords = (order) => { const a = order?.deliveryAddress || {}; const lat = Number(a.lat), lng = Number(a.lng); return Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng) ? `${lat.toFixed(6)}, ${lng.toFixed(6)}` : null; };
 async function notifyExpressAdminNewOrder(order) {
   try {
@@ -210,12 +212,16 @@ async function notifyExpressStoreTeam(order, event) {
   try {
     if (!order || order.isDemoOrder) return;
     const store = await ExpressStore.findById(order.store).select('name notifyPhones').lean();
-    const phones = [...new Set((store?.notifyPhones || []).map(p => String(p).replace(/\D/g, '').slice(-10)).filter(p => p.length === 10))];
-    if (!phones.length) return;
+    // The numbers the owner added under Team & Alerts PLUS the store's own owner/manager login numbers, so an owner who never
+    // filled in the alert list still hears about every new order.
+    let staffPhones = [];
+    try { staffPhones = (await require('../models/ExpressStoreManager').find({ store: order.store, isActive: true, role: { $in: ['owner', 'manager'] } }).select('phone').lean()).map(m => m.phone); } catch { /* alert list still works */ }
+    const phones = [...new Set([...(store?.notifyPhones || []), ...staffPhones].map(p => String(p).replace(/\D/g, '').slice(-10)).filter(p => p.length === 10))];
+    if (!phones.length) { console.warn('[Express WA] No alert numbers for store', String(order.store)); return; }
     const label = TEAM_LABELS[event] || event;
     const items = (order.items || []).map(i => `${i.name} x${i.quantity}${i.unit ? ' ' + i.unit : ''}`).join(', ');
     const extra = event === 'cancelled' && order.cancelReason ? ` | Reason: ${order.cancelReason}` : '';
-    const detail = `Store: ${store.name} | Customer: ${order.deliveryAddress?.name || '—'} (${order.deliveryAddress?.phone || '—'}) | Total: Rs.${order.pricing?.total} | Items: ${items}${extra}${pinCoords(order) ? ` | Pin: ${pinCoords(order)}` : ''}`
+    const detail = `Store: ${store.name} | Customer: ${order.deliveryAddress?.name || '—'} (${order.deliveryAddress?.phone || '—'}) | Total: Rs.${order.pricing?.total} | Items: ${items}${slotLine(order) ? ` | Slot: ${slotLine(order)}` : ''}${extra}${pinCoords(order) ? ` | Pin: ${pinCoords(order)}` : ''}`
       .replace(/[\n\t]+/g, ' ').slice(0, 900);
     const tpl = process.env.META_WHATSAPP_STATUS_TEMPLATE;
     for (const phone of phones) {
@@ -1018,7 +1024,12 @@ async function priceCart(userId, deliveryAddress, couponCode, group) {
     store.location
   );
   const maxKm = feeConfig.maxDeliveryDistanceKm;
-  if (Number.isFinite(distKm) && distKm > maxKm) {
+  // No usable coordinates = we can't prove the address is inside the delivery range → never let it through unchecked
+  if (!Number.isFinite(distKm)) {
+    const err = new Error('We could not find your delivery location. Please pick your address on the map (or use your current location) so we can confirm we deliver there.');
+    err.statusCode = 400; err.needsPin = true; throw err;
+  }
+  if (distKm > maxKm) {
     const err = new Error(`You're ${distKm} km from this store, beyond our ${maxKm} km delivery range.`);
     err.statusCode = 400; err.outOfRange = true; err.distanceKm = distKm; err.maxDeliveryDistanceKm = maxKm;
     err.customOrderPhone = config.customOrderPhone || null;
@@ -1605,8 +1616,8 @@ const getInvoice = async (req, res) => {
     const { getOrIssueInvoice } = require('../utils/expressInvoice');
     const invoice = await getOrIssueInvoice(order);
     if (!invoice) return fail(res, 404, order.orderStatus === 'cancelled' ? 'No invoice — this order was cancelled and fully refunded' : 'Invoice not available');
-    const buyer = { name: order.deliveryAddress?.name, phone: order.deliveryAddress?.phone, addressLine: order.deliveryAddress?.addressLine, city: order.deliveryAddress?.city, pincode: order.deliveryAddress?.pincode };
-    res.json({ success: true, invoice, buyer, orderId: order.orderId, orderStatus: order.orderStatus });
+    const buyer = { name: order.deliveryAddress?.name, phone: order.deliveryAddress?.phone, addressLine: order.deliveryAddress?.addressLine, landmark: order.deliveryAddress?.landmark, city: order.deliveryAddress?.city, pincode: order.deliveryAddress?.pincode };
+    res.json({ success: true, invoice, buyer, deliverySlot: order.deliverySlot || null, placedAt: order.createdAt, orderId: order.orderId, orderStatus: order.orderStatus });
   } catch (err) {
     console.error('[express.getInvoice]', err);
     fail(res, 500, 'Failed to load invoice');

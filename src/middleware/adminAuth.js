@@ -19,6 +19,13 @@ const adminOnly = (req, res, next) => {
   if (!['admin', 'superAdmin'].includes(req.user.role)) {
     return res.status(403).json({ success: false, message: 'Admin access required' });
   }
+  // A market owner (admin whose ONLY permission is koyambedu, tied to a market) may use Koyambedu + market lookup only.
+  const u = req.user;
+  const perms = u.permissions || [];
+  const marketOwner = u.role === 'admin' && (u.marketIds || []).length > 0 && perms.length > 0 && perms.every((p) => p === 'koyambedu');
+  if (marketOwner && !/^\/api\/(koyambedu|markets\/mine|auth)/i.test(req.originalUrl || '')) {
+    return res.status(403).json({ success: false, message: 'Market owners can only manage their Koyambedu market' });
+  }
   next();
 };
 

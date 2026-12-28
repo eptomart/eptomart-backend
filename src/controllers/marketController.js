@@ -141,8 +141,9 @@ exports.addOwner = async (req, res) => {
   if (!u) return fail(res, 404, 'No user with this mobile number. Ask them to sign up first.');
   if (u.role === 'superAdmin') return fail(res, 400, 'Super admins already access every market');
   if (u.role === 'seller') return fail(res, 400, 'This number is a marketplace seller. Use a different number for the market owner.');
-  if (u.role === 'user') { u.role = 'admin'; u.permissions = [...new Set([...(u.permissions || []), 'koyambedu'])]; }
+  if (u.role === 'user') { u.role = 'admin'; u.permissions = ['koyambedu']; }       // owner: Koyambedu only, nothing else
   else if (!(u.permissions || []).includes('koyambedu')) u.permissions = [...(u.permissions || []), 'koyambedu'];
+  u.isActive = true;
   u.marketIds = [...new Set([...(u.marketIds || []).map(String), String(m._id)])];
   await u.save();
   res.json({ success: true, owner: { _id: u._id, name: u.name, phone: u.phone } });
@@ -154,7 +155,13 @@ exports.myMarkets = async (req, res) => {
   res.json({ success: true, markets: mine.map((m) => ({ _id: m._id, slug: m.slug, name: m.name, city: m.city, isDefault: !!m.isDefault, status: m.status })) });
 };
 exports.removeOwner = async (req, res) => {
-  await User.updateOne({ _id: req.params.userId }, { $pull: { marketIds: req.params.id } });
+  const u = await User.findById(req.params.userId);
+  if (u) {
+    u.marketIds = (u.marketIds || []).filter((x) => String(x) !== String(req.params.id));
+    // Pure market owner with no market left → back to a normal user.
+    if (!u.marketIds.length && u.role === 'admin' && (u.permissions || []).every((p) => p === 'koyambedu')) { u.role = 'user'; u.permissions = []; }
+    await u.save();
+  }
   res.json({ success: true });
 };
 

@@ -586,10 +586,11 @@ const deleteAdmin = async (req, res) => {
   if (admin.role === 'superAdmin') {
     return res.status(403).json({ success: false, message: 'Cannot remove a Super Admin account' });
   }
-  admin.isActive = false;
-  admin.role = 'user';
+  admin.role = 'user';           // back to a normal customer — account stays active
+  admin.permissions = [];
+  admin.marketIds = [];
   await admin.save();
-  res.json({ success: true, message: 'Admin access revoked' });
+  res.json({ success: true, message: 'Admin access removed — now a normal user' });
 };
 
 // SuperAdmin: update which modules an admin can access

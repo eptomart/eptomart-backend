@@ -98,6 +98,17 @@ async function searchOrders(q, opts = {}) {
     ExpressOrder.countDocuments(filter),
     summarize(filter),
   ]);
+  // Wallet movements for these orders (shown in each order's "Wallet history")
+  try {
+    if (orders.length && mongoose.connection.readyState === 1) {
+      const ids = orders.map((o) => o.orderId);
+      const buyers = orders.map((o) => o.buyer?._id || o.buyer).filter(Boolean);
+      const txs = await require('../models/ExpressWallet').aggregate([
+        { $match: { user: { $in: buyers } } }, { $unwind: '$transactions' }, { $match: { 'transactions.orderId': { $in: ids } } }, { $replaceRoot: { newRoot: '$transactions' } },
+      ]);
+      for (const o of orders) o.walletTxns = txs.filter((t) => t.orderId === o.orderId).map((t) => ({ type: t.type, category: t.category, amount: t.amount, note: t.note, at: t.at }));
+    }
+  } catch { /* wallet history is optional */ }
   return { orders, total, page, limit, hasMore: page * limit < total, summary };
 }
 

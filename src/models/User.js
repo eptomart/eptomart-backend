@@ -79,6 +79,8 @@ const userSchema = new mongoose.Schema({
     enum: ['orders', 'products', 'approvals', 'sellers', 'users', 'analytics', 'categories', 'expenses', 'settlements', 'admins', 'uzhavar', 'koyambedu', 'express'],
     default: ['orders'],
   },
+  // Wholesale markets this admin/owner may open (empty = the default market only). Super admins see every market.
+  marketIds: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Market' }],
   isVerified: {
     type: Boolean,
     default: false,

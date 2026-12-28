@@ -3,6 +3,7 @@
 // ============================================
 require('dotenv').config();
 require('express-async-errors');
+require('./src/utils/marketScopeInstaller');   // must load BEFORE any model: scopes the Koyambedu models per market (only when MULTI_MARKET=on)
 
 const express = require('express');
 const cors = require('cors');
@@ -96,7 +97,10 @@ const autoSeed = async () => {
   }
 };
 
-connectDB().then(autoSeed).catch(() => {});
+connectDB().then(autoSeed).then(async () => {
+  await require('./src/middleware/marketContext').ensureDefaultMarket();
+  await require('./src/utils/marketScopeInstaller').dropLegacyIndexes();
+}).catch(() => {});
 
 // ─── Security Middleware ──────────────────────
 // ─── Helmet — Security Headers ───────────────
@@ -258,7 +262,8 @@ app.use('/api/activity',  activityRoutes);
 app.use('/api/ai',            aiRoutes);
 app.use('/api/conversations', conversationRoutes);
 app.use('/api/uzhavar',       uzhavarRoutes);
-app.use('/api/koyambedu',     koyambeduRoutes);
+app.use('/api/markets',       require('./src/routes/markets'));   // Wholesale markets (multi-city Koyambedu Daily)
+app.use('/api/koyambedu',     require('./src/middleware/marketContext').marketContext, koyambeduRoutes);
 app.use('/api/home-picks',    homePicksRoutes);
 app.use('/api/theme',         require('./src/routes/theme'));   // Festival themes (public active theme + super-admin manager)
 app.use('/api/fruitbaskets',  fruitBasketRoutes);

@@ -39,6 +39,7 @@ const protect = async (req, res, next) => {
     }
 
     req.user = user;
+    { const denied = require('./marketContext').checkMarketAccess(req); if (denied) return res.status(denied.status).json({ success: false, message: denied.message }); }
     // Super admin "view as customer" (header-driven; no-op otherwise)
     if (req.headers['x-view-as-user']) {
       const err = await require('./viewAsCustomer').applyViewAs(req);

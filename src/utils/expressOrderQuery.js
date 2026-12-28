@@ -37,11 +37,17 @@ function buildOrderFilter(q = {}, opts = {}) {
   if (PAYMENTS.includes(pay)) filter.paymentStatus = pay;
 
   if ((q.from || q.to) && q.dateBy === 'delivery') {
-    // "Deliveries" view: the day the customer picked for delivery (slot date, stored as YYYY-MM-DD)
-    filter['deliverySlot.date'] = {};
-    if (/^\d{4}-\d{2}-\d{2}$/.test(String(q.from || ''))) filter['deliverySlot.date'].$gte = q.from;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(String(q.to || ''))) filter['deliverySlot.date'].$lte = q.to;
-    if (!Object.keys(filter['deliverySlot.date']).length) delete filter['deliverySlot.date'];
+    // "Deliveries" view: the day the customer picked for delivery (slot date, stored as YYYY-MM-DD).
+    // Orders with no slot date (quick / same-hour delivery) count on the day they were placed.
+    const slot = {}, placed = {};
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(q.from || ''))) { slot.$gte = q.from; const d = startOf(q.from); if (!isNaN(d)) placed.$gte = d; }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(q.to || ''))) { slot.$lte = q.to; const d = endOf(q.to); if (!isNaN(d)) placed.$lte = d; }
+    if (Object.keys(slot).length) {
+      filter.$or = [
+        { 'deliverySlot.date': slot },
+        { $and: [{ $or: [{ 'deliverySlot.date': null }, { 'deliverySlot.date': { $exists: false } }, { 'deliverySlot.date': '' }] }, { createdAt: placed }] },
+      ];
+    }
   } else if (q.from || q.to) {
     filter.createdAt = {};
     if (q.from) { const d = startOf(q.from); if (!isNaN(d)) filter.createdAt.$gte = d; }

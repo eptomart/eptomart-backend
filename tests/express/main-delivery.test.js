@@ -82,5 +82,7 @@ test('HS-01 every product ends up with a valid HSN (entered one kept, otherwise 
 test('DT-01 deliveries view filters by slot date', async () => {
   const { buildOrderFilter } = require('../../src/utils/expressOrderQuery');
   const f = buildOrderFilter({ from: '2026-12-29', to: '2026-12-29', dateBy: 'delivery' });
-  assert.deepEqual(f['deliverySlot.date'], { $gte: '2026-12-29', $lte: '2026-12-29' }); assert.equal(f.createdAt, undefined);
+  // slot date in range, OR no slot date (quick delivery) placed in range
+  assert.deepEqual(f.$or[0]['deliverySlot.date'], { $gte: '2026-12-29', $lte: '2026-12-29' }); assert.equal(f.createdAt, undefined);
+  assert.ok(f.$or[1].$and[1].createdAt.$gte instanceof Date);
 });

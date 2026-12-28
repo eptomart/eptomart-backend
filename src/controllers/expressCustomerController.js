@@ -835,7 +835,7 @@ async function buildCartResponse(cart, config) {
     }
     for (const e of g.values()) { Object.assign(e, require('../services/expressAvailability').groupMode(e.metas)); delete e.metas; }
     groups = [...g.values()].sort((a, b) => (a.key === 'main' ? -1 : b.key === 'main' ? 1 : a.name.localeCompare(b.name)));
-  } catch { /* grouping is optional — the cart still works as one */ }
+  } catch (e) { console.error('[express.cart.groups] grouping failed, showing one group:', e.message); /* grouping is optional — the cart still works as one */ }
   return {
     _id: cart._id,
     store: cart.store,

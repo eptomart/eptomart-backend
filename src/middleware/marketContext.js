@@ -69,7 +69,8 @@ function checkMarketAccess(req) {
   const ctx = getCtx();
   if (!ctx || !req.user) return null;
   if (!/^\/api\/koyambedu\/(admin|procurement)/i.test(req.originalUrl || '')) return null;
-  if (req.user.role !== 'admin') return null;           // super admin: every market; sellers/customers are scoped by their own data
+  const owner = req.user.role === 'user' && (req.user.marketIds || []).length > 0;   // market owner = normal user linked to a market
+  if (req.user.role !== 'admin' && !owner) return null;  // super admin: every market; sellers/customers are scoped by their own data
   const allowed = (req.user.marketIds || []).map(String);
   const ok = allowed.length ? allowed.includes(String(ctx.marketId)) : ctx.isDefault;   // legacy admins = Chennai only
   return ok ? null : { status: 403, message: 'You do not have access to this market' };

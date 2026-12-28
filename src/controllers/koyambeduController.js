@@ -9450,7 +9450,7 @@ module.exports = {
   toggleProductAvailability, deleteSellerProduct,
   getSellerOrders, confirmStock, requestPriceRevision, createSellerCategory,
   // Admin — sellers
-  adminDashboard, adminGetOrders, adminCustomerGlance, getOrdersForPrinting, markItemsPrinted, resetPackingProgress, adminGetOrderWalletHistory, adminUpdateOrderStatus, adminRescheduleOrder, adminEditOrderItemQty, adminDeclineOrderItem,
+  computeKoyambeduImpact, adminDashboard, adminGetOrders, adminCustomerGlance, getOrdersForPrinting, markItemsPrinted, resetPackingProgress, adminGetOrderWalletHistory, adminUpdateOrderStatus, adminRescheduleOrder, adminEditOrderItemQty, adminDeclineOrderItem,
 
   // Order Fulfillment tab
   adminFulfillmentList, adminSetFulfilledBy, adminExportFulfillment, adminFulfillmentOrderDetail,

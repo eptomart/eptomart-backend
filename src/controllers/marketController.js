@@ -34,15 +34,18 @@ async function statsFor(m) {
   return runWithMarket({ marketId: m._id, slug: m.slug, isDefault: !!m.isDefault }, async () => {
     const OPEN = ['placed', 'pending_confirmation', 'sa_review_submitted', 'price_revision_pending'];
     const twoDaysAgo = new Date(Date.now() - 2 * 86400000);
-    const [ordersToday, revenue, pending, sellers, products, stale] = await Promise.all([
+    const [ordersToday, revenue, pending, sellers, products, stale, dispatch, deliveredToday, impact] = await Promise.all([
       KoyambeduOrder.countDocuments({ createdAt: { $gte: startIst }, paymentStatus: 'paid' }),
       KoyambeduOrder.aggregate([{ $match: { createdAt: { $gte: startIst }, paymentStatus: 'paid' } }, { $group: { _id: null, t: { $sum: '$pricing.total' } } }]),
       KoyambeduOrder.countDocuments({ paymentStatus: 'paid', orderStatus: { $in: ['placed', 'pending_confirmation', 'sa_review_submitted', 'price_revision_pending'] } }),
       KoyambeduSeller.countDocuments({}),
       KoyambeduProduct.countDocuments({ isActive: true }),
       KoyambeduOrder.countDocuments({ paymentStatus: 'paid', orderStatus: { $in: OPEN }, createdAt: { $lt: twoDaysAgo } }),
+      KoyambeduOrder.countDocuments({ orderStatus: { $in: ['confirmed', 'packing'] } }),
+      KoyambeduOrder.countDocuments({ orderStatus: 'delivered', deliveredAt: { $gte: startIst } }),
+      require('./koyambeduController').computeKoyambeduImpact().catch(() => null),
     ]);
-    return { ordersToday, revenueToday: Math.round(revenue[0]?.t || 0), pendingActions: pending, staleOpen: stale, sellers, products };
+    return { ordersToday, revenueToday: Math.round(revenue[0]?.t || 0), pendingActions: pending, staleOpen: stale, pendingDispatch: dispatch, deliveredToday, impact, sellers, products };
   });
 }
 
@@ -141,14 +144,16 @@ exports.addOwner = async (req, res) => {
   if (!u) return fail(res, 404, 'No user with this mobile number. Ask them to sign up first.');
   if (u.role === 'superAdmin') return fail(res, 400, 'Super admins already access every market');
   if (u.role === 'seller') return fail(res, 400, 'This number is a marketplace seller. Use a different number for the market owner.');
-  if (u.role === 'user') { u.role = 'admin'; u.permissions = ['koyambedu']; }       // owner: Koyambedu only, nothing else
-  else if (!(u.permissions || []).includes('koyambedu')) u.permissions = [...(u.permissions || []), 'koyambedu'];
+  // An owner is NOT an admin: they stay a normal user, linked to the market via marketIds.
+  // (Earlier versions made owners 'admin' with only the koyambedu permission — turn those back into plain users.)
+  if (u.role === 'admin' && (u.permissions || []).every((p) => p === 'koyambedu')) { u.role = 'user'; u.permissions = []; }
   u.isActive = true;
   u.marketIds = [...new Set([...(u.marketIds || []).map(String), String(m._id)])];
   await u.save();
   res.json({ success: true, owner: { _id: u._id, name: u.name, phone: u.phone } });
 };
 exports.myMarkets = async (req, res) => {
+  if (req.user.role === 'user' && !(req.user.marketIds || []).length) return fail(res, 403, 'Not a market owner');
   const list = await allMarkets(true);
   const ids = (req.user.marketIds || []).map(String);
   const mine = req.user.role === 'superAdmin' ? list : ids.length ? list.filter((m) => ids.includes(String(m._id))) : list.filter((m) => m.isDefault);
@@ -159,7 +164,7 @@ exports.removeOwner = async (req, res) => {
   if (u) {
     u.marketIds = (u.marketIds || []).filter((x) => String(x) !== String(req.params.id));
     // Pure market owner with no market left → back to a normal user.
-    if (!u.marketIds.length && u.role === 'admin' && (u.permissions || []).every((p) => p === 'koyambedu')) { u.role = 'user'; u.permissions = []; }
+    if (!u.marketIds.length && u.role === 'admin' && (u.permissions || []).every((p) => p === 'koyambedu')) { u.role = 'user'; u.permissions = []; }   // legacy owner-admins
     await u.save();
   }
   res.json({ success: true });

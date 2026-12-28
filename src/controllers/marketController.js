@@ -32,14 +32,17 @@ async function statsFor(m) {
   const KoyambeduProduct = require('../models/KoyambeduProduct');
   const startIst = new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())}T00:00:00.000+05:30`);
   return runWithMarket({ marketId: m._id, slug: m.slug, isDefault: !!m.isDefault }, async () => {
-    const [ordersToday, revenue, pending, sellers, products] = await Promise.all([
+    const OPEN = ['placed', 'pending_confirmation', 'sa_review_submitted', 'price_revision_pending'];
+    const twoDaysAgo = new Date(Date.now() - 2 * 86400000);
+    const [ordersToday, revenue, pending, sellers, products, stale] = await Promise.all([
       KoyambeduOrder.countDocuments({ createdAt: { $gte: startIst }, paymentStatus: 'paid' }),
       KoyambeduOrder.aggregate([{ $match: { createdAt: { $gte: startIst }, paymentStatus: 'paid' } }, { $group: { _id: null, t: { $sum: '$pricing.total' } } }]),
       KoyambeduOrder.countDocuments({ paymentStatus: 'paid', orderStatus: { $in: ['placed', 'pending_confirmation', 'sa_review_submitted', 'price_revision_pending'] } }),
       KoyambeduSeller.countDocuments({}),
       KoyambeduProduct.countDocuments({ isActive: true }),
+      KoyambeduOrder.countDocuments({ paymentStatus: 'paid', orderStatus: { $in: OPEN }, createdAt: { $lt: twoDaysAgo } }),
     ]);
-    return { ordersToday, revenueToday: Math.round(revenue[0]?.t || 0), pendingActions: pending, sellers, products };
+    return { ordersToday, revenueToday: Math.round(revenue[0]?.t || 0), pendingActions: pending, staleOpen: stale, sellers, products };
   });
 }
 

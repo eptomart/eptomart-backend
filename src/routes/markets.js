@@ -1,10 +1,13 @@
 const router = require('express').Router();
 const ctrl = require('../controllers/marketController');
-const { protectSuperAdmin } = require('../middleware/adminAuth');
+const { protectSuperAdmin, protectAdmin } = require('../middleware/adminAuth');
 
 // Public: which markets exist / which one serves me
 router.get('/public',  ctrl.publicMarkets);
 router.get('/resolve', ctrl.resolveMarket);
+
+// Market owners: which markets can I manage?
+router.get('/mine', ...[].concat(protectAdmin), ctrl.myMarkets);
 
 // Super admin only
 router.get   ('/',                         ...protectSuperAdmin, ctrl.listMarkets);

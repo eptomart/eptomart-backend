@@ -63,4 +63,20 @@ router.get('/test-whatsapp', ...protectAdmin, async (req, res) => {
   res.json({ success: result.success, phone, result });
 });
 
+// ── WhatsApp auto-reply settings ──
+router.get('/whatsapp-autoreply', ...protectAdmin, async (req, res) => {
+  const s = await require('../services/whatsappAutoReply').getSettings();
+  res.json({ success: true, settings: s });
+});
+router.put('/whatsapp-autoreply', ...protectAdmin, async (req, res) => {
+  const { Settings } = require('../models/WhatsAppAutoReply');
+  const b = req.body || {};
+  const set = {};
+  for (const k of ['enabled', 'awayEnabled']) if (b[k] !== undefined) set[k] = !!b[k];
+  for (const k of ['greeting', 'awayText']) if (b[k] !== undefined) set[k] = String(b[k]).slice(0, 900);
+  for (const [k, lo, hi] of [['openHour', 0, 23], ['closeHour', 1, 24], ['cooldownHours', 1, 168]]) if (b[k] !== undefined) set[k] = Math.min(hi, Math.max(lo, Number(b[k]) || lo));
+  const s = await Settings.findOneAndUpdate({ key: 'main' }, { $set: set, $setOnInsert: { key: 'main' } }, { upsert: true, new: true });
+  res.json({ success: true, settings: s });
+});
+
 module.exports = router;

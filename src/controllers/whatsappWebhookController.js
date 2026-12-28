@@ -104,11 +104,13 @@ exports.receiveWebhook = async (req, res) => {
           }
 
           // Upsert — Meta may re-deliver duplicates on webhook failure
-          await WhatsAppInboundMessage.findOneAndUpdate(
+          const existed = await WhatsAppInboundMessage.findOneAndUpdate(
             { messageId: msg.id },
             { $setOnInsert: doc },
             { upsert: true, new: false }
           );
+          // Brand-new message from a customer → automatic greeting / away reply (once per cooldown per number)
+          if (!existed) require('../services/whatsappAutoReply').maybeAutoReply(msg.from, sendMetaWhatsApp).catch(() => {});
         }
       }
     }

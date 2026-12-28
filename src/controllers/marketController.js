@@ -30,7 +30,8 @@ async function statsFor(m) {
   const KoyambeduOrder = require('../models/KoyambeduOrder');
   const KoyambeduSeller = require('../models/KoyambeduSeller');
   const KoyambeduProduct = require('../models/KoyambeduProduct');
-  const startIst = new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())}T00:00:00.000+05:30`);
+  // Same day boundary as the Koyambedu dashboard (server midnight), so these numbers always match it.
+  const startIst = new Date(); startIst.setHours(0, 0, 0, 0);
   return runWithMarket({ marketId: m._id, slug: m.slug, isDefault: !!m.isDefault }, async () => {
     const OPEN = ['placed', 'pending_confirmation', 'sa_review_submitted', 'price_revision_pending'];
     const twoDaysAgo = new Date(Date.now() - 2 * 86400000);

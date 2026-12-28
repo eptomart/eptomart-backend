@@ -100,6 +100,7 @@ const expressProductSchema = new mongoose.Schema({
   // Optional per-product GST; null = use the store's default rate.
   gstRate: { type: Number, default: null, min: 0, max: 28 },
   hsnCode: { type: String, trim: true, default: null },
+  hsnAuto: { type: Boolean, default: false },   // true = assigned automatically from the name; owner should verify
   // Set only for products a STORE OWNER created for their own store. Such a
   // product is invisible in every other store's catalogue. Absent/null =
   // company-wide (admin-created / Koyambedu-linked) as before.
@@ -125,6 +126,13 @@ const expressProductSchema = new mongoose.Schema({
   legacyFruitBasket: { type: mongoose.Schema.Types.ObjectId, ref: 'FruitBasketProduct', default: undefined },
 }, { timestamps: true });
 
+// Every product always carries a valid HSN (4–8 digits): keep what was entered, otherwise assign the likely heading and flag it.
+expressProductSchema.pre('validate', function (next) {
+  const { guessHsn, valid } = require('../utils/expressHsn');
+  if (!valid(this.hsnCode)) { this.hsnCode = guessHsn(this.nameOverride || this.name, this.category); this.hsnAuto = true; }
+  else if (this.isModified('hsnCode')) this.hsnAuto = false;
+  next();
+});
 expressProductSchema.index({ isActive: 1 });
 expressProductSchema.index({ plu: 1 }, { unique: true, sparse: true });
 // Sparse, not inline `unique: true` — koyambeduProduct is now optional

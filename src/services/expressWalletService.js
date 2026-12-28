@@ -1,38 +1,78 @@
 // Express customer wallet: atomic credit / capped debit. Never goes negative.
+//
+// Two kinds of money live in one wallet:
+//   • general balance  — universal: refunds, goodwill and admin top-ups; spendable at ANY Express store.
+//   • store credits    — added by a store OWNER for a customer; spendable ONLY at that owner's store.
+// A debit at store S uses S's store credit first, then the general balance.
 const ExpressWallet = require('../models/ExpressWallet');
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+const sid = (s) => (s ? String(s) : null);
 
-async function getBalance(userId) {
-  const w = await ExpressWallet.findOne({ user: userId }).select('balance').lean();
-  return r2(w?.balance || 0);
+async function getView(userId) {
+  const w = await ExpressWallet.findOne({ user: userId }).lean();
+  return { general: r2(w?.balance || 0), storeCredits: (w?.storeCredits || []).filter(c => c.balance > 0).map(c => ({ store: c.store, balance: r2(c.balance) })), transactions: w?.transactions || [] };
 }
 
-async function credit(userId, amount, category, { orderId, orderRef, note } = {}) {
+// Spendable at `storeId` (general + that store's own credit). Without a store: general only.
+async function getBalance(userId, storeId) {
+  const v = await getView(userId);
+  const own = storeId ? v.storeCredits.find(c => sid(c.store) === sid(storeId))?.balance || 0 : 0;
+  return r2(v.general + own);
+}
+
+async function credit(userId, amount, category, { orderId, orderRef, note, by } = {}) {
   const amt = r2(amount);
   if (!(amt > 0)) return null;
   const doc = await ExpressWallet.findOneAndUpdate(
     { user: userId }, { $inc: { balance: amt }, $setOnInsert: { user: userId } }, { upsert: true, new: true }
   );
-  await ExpressWallet.updateOne({ user: userId }, { $push: { transactions: { type: 'credit', category, amount: amt, orderId, orderRef, note, balanceAfter: r2(doc.balance), at: new Date() } } });
+  await ExpressWallet.updateOne({ user: userId }, { $push: { transactions: { type: 'credit', category, amount: amt, orderId, orderRef, note, by, balanceAfter: r2(doc.balance), at: new Date() } } });
   return r2(doc.balance);
 }
 
-// Debit up to `amount` (whatever is available). Returns the amount actually debited.
-async function debitUpTo(userId, amount, category, { orderId, orderRef, note } = {}) {
-  const want = r2(amount);
+// Credit that only `storeId` can spend (owner top-up).
+async function creditStore(userId, storeId, amount, category, { note, by } = {}) {
+  const amt = r2(amount);
+  if (!(amt > 0)) return null;
+  await ExpressWallet.updateOne({ user: userId }, { $setOnInsert: { user: userId } }, { upsert: true });
+  const bumped = await ExpressWallet.updateOne({ user: userId, 'storeCredits.store': storeId }, { $inc: { 'storeCredits.$.balance': amt } });
+  if (!bumped.matchedCount && !bumped.n) await ExpressWallet.updateOne({ user: userId, 'storeCredits.store': { $ne: storeId } }, { $push: { storeCredits: { store: storeId, balance: amt } } });
+  await ExpressWallet.updateOne({ user: userId }, { $push: { transactions: { type: 'credit', category, amount: amt, store: storeId, note, by, at: new Date() } } });
+  return amt;
+}
+
+// Debit up to `amount` (whatever is available at this store). Returns the amount actually debited.
+async function debitUpTo(userId, amount, category, { orderId, orderRef, note, storeId } = {}) {
+  let want = r2(amount);
   if (!(want > 0)) return 0;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const bal = await getBalance(userId);
-    const take = r2(Math.min(bal, want));
-    if (!(take > 0)) return 0;
+  let taken = 0;
+  // 1) this store's own credit
+  if (storeId) {
+    for (let attempt = 0; attempt < 3 && want > 0; attempt++) {
+      const w = await ExpressWallet.findOne({ user: userId }).select('storeCredits').lean();
+      const bal = r2((w?.storeCredits || []).find(c => sid(c.store) === sid(storeId))?.balance || 0);
+      const take = r2(Math.min(bal, want));
+      if (!(take > 0)) break;
+      const upd = await ExpressWallet.updateOne({ user: userId, storeCredits: { $elemMatch: { store: storeId, balance: { $gte: take } } } }, { $inc: { 'storeCredits.$.balance': -take } });
+      if (upd.modifiedCount || upd.nModified) {
+        await ExpressWallet.updateOne({ user: userId }, { $push: { transactions: { type: 'debit', category, amount: take, orderId, orderRef, store: storeId, note: `${note || ''} (store credit)`.trim(), at: new Date() } } });
+        taken = r2(taken + take); want = r2(want - take); break;
+      }
+    }
+  }
+  // 2) general balance
+  for (let attempt = 0; attempt < 3 && want > 0; attempt++) {
+    const w = await ExpressWallet.findOne({ user: userId }).select('balance').lean();
+    const take = r2(Math.min(r2(w?.balance || 0), want));
+    if (!(take > 0)) break;
     const doc = await ExpressWallet.findOneAndUpdate({ user: userId, balance: { $gte: take } }, { $inc: { balance: -take } }, { new: true });
     if (doc) {
       await ExpressWallet.updateOne({ user: userId }, { $push: { transactions: { type: 'debit', category, amount: take, orderId, orderRef, note, balanceAfter: r2(doc.balance), at: new Date() } } });
-      return take;
+      taken = r2(taken + take); want = r2(want - take); break;
     }
   }
-  return 0;
+  return taken;
 }
 
-module.exports = { getBalance, credit, debitUpTo, r2 };
+module.exports = { getBalance, getView, credit, creditStore, debitUpTo, r2 };

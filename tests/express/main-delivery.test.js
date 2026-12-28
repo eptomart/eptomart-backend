@@ -48,7 +48,7 @@ test('AL-01 store alerts also reach the owner/manager login numbers (not only th
   const sent = []; const orig = { t: sendWA.sendTemplateWhatsApp, m: sendWA.sendMetaWhatsApp };
   sendWA.sendTemplateWhatsApp = async (phone) => { sent.push(phone); return { success: true }; };
   sendWA.sendMetaWhatsApp = async (phone) => { sent.push(phone); return { success: true }; };
-  process.env.META_WHATSAPP_STATUS_TEMPLATE = 'tpl';
+  process.env.META_WHATSAPP_STATUS_TEMPLATE = 'tpl'; process.env.EXPRESS_WA_ALERTS = 'on';
   Store.findById = () => chain({ name: 'Test', notifyPhones: ['91 98765 43210'] });
   Mgr.find = () => chain([{ phone: '9000000001' }, { phone: '9876543210' }]);   // owner + a duplicate of the alert list number
   const cust = require('../../src/controllers/expressCustomerController');
@@ -56,4 +56,31 @@ test('AL-01 store alerts also reach the owner/manager login numbers (not only th
   const last10 = [...new Set(sent.map(p => String(p).replace(/\D/g, '').slice(-10)))].sort();
   assert.deepEqual(last10, ['9000000001', '9876543210']);   // owner + alert-list number, de-duplicated
   sendWA.sendTemplateWhatsApp = orig.t; sendWA.sendMetaWhatsApp = orig.m;
+});
+
+// ── Manual confirmation + scoped wallet ──
+test('CF-01 paid orders stay "placed" until staff confirm; reminders only for paid+unconfirmed', async () => {
+  const src = require('fs').readFileSync(require.resolve('../../src/controllers/expressCustomerController'), 'utf8');
+  assert.match(src, /order\.orderStatus = 'placed';\n  order\.timeline\.push\(\{ status: 'placed'/);
+  assert.match(src, /paymentStatus: 'paid', orderStatus: 'placed'/);
+});
+test('WL-01 wallet: store credit is spendable only at its own store, general anywhere', async () => {
+  const W = require('../../src/models/ExpressWallet'); const svc = require('../../src/services/expressWalletService');
+  const doc = { balance: 100, storeCredits: [{ store: 'S1', balance: 50 }], transactions: [] };
+  W.findOne = () => chain(doc);
+  assert.equal(await svc.getBalance('u1', 'S1'), 150);
+  assert.equal(await svc.getBalance('u1', 'S2'), 100);
+  assert.equal(await svc.getBalance('u1'), 100);
+});
+test('HS-01 every product ends up with a valid HSN (entered one kept, otherwise guessed + flagged)', async () => {
+  const P = require('../../src/models/ExpressProduct');
+  const a = new P({ name: 'Fresh Tomato', unit: 'kg', procurementBaseCost: 10 }); await a.validate();
+  assert.match(a.hsnCode, /^\d{4,8}$/); assert.equal(a.hsnAuto, true);
+  const b = new P({ name: 'Fresh Tomato', unit: 'kg', procurementBaseCost: 10, hsnCode: '07021000' }); await b.validate();
+  assert.equal(b.hsnCode, '07021000'); assert.equal(b.hsnAuto, false);
+});
+test('DT-01 deliveries view filters by slot date', async () => {
+  const { buildOrderFilter } = require('../../src/utils/expressOrderQuery');
+  const f = buildOrderFilter({ from: '2026-12-29', to: '2026-12-29', dateBy: 'delivery' });
+  assert.deepEqual(f['deliverySlot.date'], { $gte: '2026-12-29', $lte: '2026-12-29' }); assert.equal(f.createdAt, undefined);
 });

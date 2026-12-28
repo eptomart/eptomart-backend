@@ -341,6 +341,16 @@ setInterval(reconcilePendingPayments, 60 * 1000);
 const xpSvc = require('./src/controllers/expressExperienceController');
 const searchSvc = require('./src/services/unifiedSearch');
 setTimeout(searchSvc.warm, 8000); setInterval(searchSvc.warm, 90 * 1000);   // search index stays hot
+setInterval(require('./src/controllers/expressCustomerController').remindUnconfirmedOrders, 3 * 60 * 1000);   // nag staff about unconfirmed paid orders
+// One-time-safe backfill: any Express product without a valid HSN gets one (flagged hsnAuto for the owner to verify)
+setTimeout(async () => {
+  try {
+    const P = require('./src/models/ExpressProduct'); const { guessHsn } = require('./src/utils/expressHsn');
+    const bad = await P.find({ $or: [{ hsnCode: null }, { hsnCode: '' }, { hsnCode: { $not: /^\d{4,8}$/ } }] }).select('name nameOverride category').lean();
+    for (const p of bad) await P.updateOne({ _id: p._id }, { $set: { hsnCode: guessHsn(p.nameOverride || p.name, p.category), hsnAuto: true } });
+    if (bad.length) console.log(`[express] HSN assigned to ${bad.length} product(s)`);
+  } catch (e) { console.warn('[express] HSN backfill:', e.message); }
+}, 25000);
 setInterval(xpSvc.sweepStockAlerts, 5 * 60 * 1000);      // back-in-stock requests
 setInterval(xpSvc.sweepListReminders, 10 * 60 * 1000);   // weekly basket reminders
 

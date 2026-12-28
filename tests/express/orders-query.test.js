@@ -76,10 +76,10 @@ test('OQ-20 store orders: scoped to the session store, paid by default, paginate
 test('OQ-21 store orders: page size is capped at 200', async () => {
   const seen = stubOrders(); await mgr.listMyOrders({ manager: { store: S1 }, query: { limit: '99999' } }, fakeRes()); assert.equal(seen.limit, 200);
 });
-test('OQ-22 admin orders: all stores by default incl. unpaid; store filter + item + location combine', async () => {
+test('OQ-22 admin orders: all stores by default, paid orders only; store filter + item + location combine', async () => {
   let seen = stubOrders();
   let res = fakeRes(); await adm.adminListOrders({ query: {} }, res);
-  assert.equal(res.statusCode, 200); assert.equal(seen.filter.store, undefined); assert.equal(seen.filter.paymentStatus, undefined);
+  assert.equal(res.statusCode, 200); assert.equal(seen.filter.store, undefined); assert.equal(seen.filter.paymentStatus, 'paid');
   seen = stubOrders(); await adm.adminListOrders({ query: { storeId: S2, item: 'lemon', location: '600087', status: 'delivered', from: '2026-11-01' } }, fakeRes());
   assert.equal(String(seen.filter.store), S2); assert.equal(seen.filter.orderStatus, 'delivered'); assert.equal(seen.filter.$and.length, 2); assert.ok(seen.filter.createdAt.$gte);
 });

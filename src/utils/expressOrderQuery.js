@@ -36,7 +36,13 @@ function buildOrderFilter(q = {}, opts = {}) {
   const pay = q.payment || opts.defaultPayment || 'all';
   if (PAYMENTS.includes(pay)) filter.paymentStatus = pay;
 
-  if (q.from || q.to) {
+  if ((q.from || q.to) && q.dateBy === 'delivery') {
+    // "Deliveries" view: the day the customer picked for delivery (slot date, stored as YYYY-MM-DD)
+    filter['deliverySlot.date'] = {};
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(q.from || ''))) filter['deliverySlot.date'].$gte = q.from;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(q.to || ''))) filter['deliverySlot.date'].$lte = q.to;
+    if (!Object.keys(filter['deliverySlot.date']).length) delete filter['deliverySlot.date'];
+  } else if (q.from || q.to) {
     filter.createdAt = {};
     if (q.from) { const d = startOf(q.from); if (!isNaN(d)) filter.createdAt.$gte = d; }
     if (q.to) { const d = endOf(q.to); if (!isNaN(d)) filter.createdAt.$lte = d; }

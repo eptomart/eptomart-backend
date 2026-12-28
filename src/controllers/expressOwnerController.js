@@ -1012,7 +1012,7 @@ const { GSTIN_RE, stateFromPin } = require('../utils/expressInvoice');
 const CORE_GST_FIELDS = ['registered', 'gstin', 'legalName', 'stateCode', 'pan', 'invoicePrefix'];
 function validGstFields(b) {
   if (b.gstRate !== undefined && b.gstRate !== '' && b.gstRate !== null && !(Number(b.gstRate) >= 0 && Number(b.gstRate) <= 28)) return 'GST % must be between 0 and 28';
-  if (b.hsnCode && !/^\d{4,8}$/.test(String(b.hsnCode).trim())) return 'HSN code must be 4–8 digits';
+  if (b.hsnCode !== undefined && b.hsnCode !== null && !/^\d{4,8}$/.test(String(b.hsnCode).trim())) return 'Every product needs a valid HSN code (4–8 digits)';
   return null;
 }
 
@@ -1198,7 +1198,122 @@ const setItemStock = async (req, res) => {
   }
 };
 
+
+// ── Purchases & day P&L ──────────────────────────────────────────────────
+// Items that went out in paid, non-cancelled orders (default: today, IST) with what they sold for, plus a profit summary that
+// includes packing + transport. Costs themselves are edited with the normal item endpoints (saveItem / setItemLimits).
+const istStart = (v) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? `${v}T00:00:00.000+05:30` : v);
+const istEnd = (v) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? `${v}T23:59:59.999+05:30` : v);
+const r2p = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+async function costMapFor(storeId, productIds) {
+  const [sps, prods] = await Promise.all([
+    ExpressStoreProduct.find({ store: storeId, product: { $in: productIds } }).select('product costPrice').lean(),
+    ExpressProduct.find({ _id: { $in: productIds } }).select('procurementBaseCost').lean(),
+  ]);
+  const base = Object.fromEntries(prods.map(p => [String(p._id), p.procurementBaseCost]));
+  const out = {};
+  for (const id of productIds) out[String(id)] = null;
+  for (const p of prods) out[String(p._id)] = base[String(p._id)] ?? null;
+  for (const s of sps) if (s.costPrice != null) out[String(s.product)] = s.costPrice;
+  return out;
+}
+
+const purchasesReport = async (req, res) => {
+  try {
+    const storeId = new (require('mongoose').Types.ObjectId)(String(req.manager.store));
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+    const from = req.query.from === 'all' ? null : (req.query.from || today);
+    const to = req.query.to === 'all' ? null : (req.query.to || today);
+    const filter = { store: storeId, paymentStatus: 'paid', orderStatus: { $ne: 'cancelled' } };
+    if (from || to) { filter.createdAt = {}; if (from) filter.createdAt.$gte = istStart(from); if (to) filter.createdAt.$lte = istEnd(to); }
+    const orders = await ExpressOrder.find(filter).select('orderId items pricing deliveryExpense').lean();
+    const byProd = new Map();
+    for (const o of orders) for (const it of (o.items || [])) {
+      if (it.status === 'declined') continue;
+      const k = String(it.product);
+      const row = byProd.get(k) || { productId: k, name: it.name, unit: it.unit, qtySold: 0, revenue: 0 };
+      row.qtySold = r2p(row.qtySold + (Number(it.quantity) || 0)); row.revenue = r2p(row.revenue + (Number(it.lineTotal) || 0));
+      byProd.set(k, row);
+    }
+    const ids = [...byProd.keys()];
+    const costs = await costMapFor(storeId, ids);
+    const items = [...byProd.values()].map(r => ({ ...r, cost: costs[r.productId] ?? null, costTotal: costs[r.productId] != null ? r2p(costs[r.productId] * r.qtySold) : null }))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    let itemsRevenue = 0, delivery = 0, platform = 0, coupon = 0, transport = 0, packing = 0, riderCost = 0, rzp = 0, refunded = 0;
+    for (const o of orders) {
+      const p = o.pricing || {};
+      itemsRevenue += (o.items || []).filter(i => i.status !== 'declined').reduce((a, i) => a + (Number(i.lineTotal) || 0), 0);
+      delivery += p.deliveryFee || 0; platform += p.platformFee || 0; coupon += p.couponDiscount || 0;
+      transport += p.transportCharge || 0; packing += p.packingCharge || 0; rzp += p.razorpayFee || 0; refunded += p.refundedAmount || 0;
+      riderCost += o.deliveryExpense?.amount || 0;
+    }
+    const purchaseCost = items.reduce((a, i) => a + (i.costTotal || 0), 0);
+    const missingCost = items.filter(i => i.cost == null).length;
+    const income = itemsRevenue + delivery + platform - coupon;
+    const profit = income - purchaseCost - transport - packing - riderCost - rzp;
+    res.json({ success: true, range: { from, to }, orderCount: orders.length, items, missingCost,
+      summary: { itemsRevenue: r2p(itemsRevenue), delivery: r2p(delivery), platform: r2p(platform), coupon: r2p(coupon), purchaseCost: r2p(purchaseCost),
+        transport: r2p(transport), packing: r2p(packing), riderCost: r2p(riderCost), razorpayFee: r2p(rzp), refunded: r2p(refunded), profit: r2p(profit) } });
+  } catch (err) {
+    console.error('[expressOwner.purchasesReport]', err);
+    fail(res, 500, 'Failed to load purchases');
+  }
+};
+
+// Stamp today's (or the chosen range's) orders with the CURRENT purchase costs so the bill-wise P&L matches what was just entered.
+const applyPurchaseCosts = async (req, res) => {
+  try {
+    const storeId = String(req.manager.store);
+    const from = req.body.from, to = req.body.to;
+    const filter = { store: storeId, paymentStatus: 'paid', orderStatus: { $ne: 'cancelled' } };
+    if (from || to) { filter.createdAt = {}; if (from) filter.createdAt.$gte = istStart(from); if (to) filter.createdAt.$lte = istEnd(to); }
+    const orders = await ExpressOrder.find(filter);
+    const ids = [...new Set(orders.flatMap(o => (o.items || []).map(i => String(i.product))))];
+    const costs = await costMapFor(storeId, ids);
+    let updated = 0;
+    for (const o of orders) {
+      const total = (o.items || []).filter(i => i.status !== 'declined').reduce((a, i) => a + (costs[String(i.product)] || 0) * (Number(i.quantity) || 0), 0);
+      if (r2p(total) !== r2p(o.pricing.itemsProcurementCost)) { o.pricing.itemsProcurementCost = r2p(total); await o.save(); updated++; }
+    }
+    await audit(req, 'owner.apply-purchase-costs', { orders: orders.length, updated, from, to });
+    res.json({ success: true, orders: orders.length, updated });
+  } catch (err) {
+    console.error('[expressOwner.applyPurchaseCosts]', err);
+    fail(res, 500, 'Failed to update the P&L');
+  }
+};
+
+// ── Wallet top-up by the store owner: spendable ONLY at this owner's store ──
+const walletSvcO = require('../services/expressWalletService');
+const findCustomer = async (phone) => {
+  const p = String(phone || '').replace(/\D/g, '').slice(-10);
+  if (p.length !== 10) return null;
+  return User.findOne({ phone: p }).select('name phone').lean();
+};
+const ownerWalletLookup = async (req, res) => {
+  try {
+    const u = await findCustomer(req.query.phone);
+    if (!u) return fail(res, 404, 'No customer found with this mobile number');
+    const v = await walletSvcO.getView(u._id);
+    const mine = v.storeCredits.find(c => String(c.store) === String(req.manager.store))?.balance || 0;
+    res.json({ success: true, customer: { name: u.name, phone: u.phone }, general: v.general, thisStoreCredit: mine });
+  } catch (err) { fail(res, 500, 'Lookup failed'); }
+};
+const ownerWalletCredit = async (req, res) => {
+  try {
+    const u = await findCustomer(req.body.phone);
+    if (!u) return fail(res, 404, 'No customer found with this mobile number');
+    const amount = r2p(req.body.amount);
+    if (!(amount > 0) || amount > 50000) return fail(res, 400, 'Enter an amount between ₹1 and ₹50,000');
+    await walletSvcO.creditStore(u._id, req.manager.store, amount, 'owner_credit', { note: String(req.body.note || '').slice(0, 120) || 'Added by store owner', by: req.manager.name });
+    await audit(req, 'owner.wallet-credit', { customer: u.phone, amount });
+    res.json({ success: true, message: `₹${amount} added — usable only at your store` });
+  } catch (err) { console.error('[expressOwner.walletCredit]', err); fail(res, 500, 'Failed to add wallet money'); }
+};
+
 module.exports = {
+  purchasesReport, applyPurchaseCosts, ownerWalletLookup, ownerWalletCredit,
   getPriceReview, ackPriceReview, translateName, setCategoryPhoto, setItemStock, setItemPlu, setItemLimits, generateDescription, getShopLayout, setShopLayout, listCategories, createCategory, renameCategory, deleteCategory,
   getGst, saveGst,
   getStoreSettings, updateMyDeliverySlots, updateMyDeliveryFee, toggleMyPause, toggleMyOnlineShop,

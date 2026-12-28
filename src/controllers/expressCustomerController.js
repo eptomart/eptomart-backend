@@ -130,6 +130,7 @@ async function recordHoldInterest(storeId, userId, cart, deliveryAddress) {
 // already carries name/phone captured at checkout, so no extra User lookup
 // is needed here (unlike Koyambedu, which looks up buyer.phone from User).
 const EXPRESS_STATUS_MESSAGES = {
+  placed:            ['Order Received 🧾',        (o) => `We have received your payment for Eptomart Express order #${o.orderId}. The store will confirm it shortly.`],
   confirmed:         ['Order Confirmed ✅',       (o) => `Your Eptomart Express order #${o.orderId} is confirmed and being prepared.`],
   preparing:         ['Being Prepared 📦',        (o) => `Order #${o.orderId} is being picked and packed at the store.`],
   packed:            ['Packed & Ready 🛍️',       (o) => `Order #${o.orderId} is packed and will leave for delivery shortly.`],
@@ -170,9 +171,31 @@ const EXPRESS_ADMIN_WHATSAPP_DEFAULT = '9500050027';
 // Chosen delivery slot as text for alerts (e.g. "2026-12-29 · 4:00 PM - 6:00 PM")
 const slotLine = (order) => { const sl = order?.deliverySlot || {}; return [sl.date, sl.label].filter(Boolean).join(' · '); };
 const pinCoords = (order) => { const a = order?.deliveryAddress || {}; const lat = Number(a.lat), lng = Number(a.lng); return Number.isFinite(lat) && Number.isFinite(lng) && (lat || lng) ? `${lat.toFixed(6)}, ${lng.toFixed(6)}` : null; };
+// Staff (store owners/managers + admins with Express access) get an in-app / web-push alert — only for NEW orders and
+// for reminders about orders nobody has confirmed yet. (WhatsApp to staff is off unless EXPRESS_WA_ALERTS=on.)
+async function staffUserIds(storeId) {
+  const User = require('../models/User');
+  const ExpressStoreManager = require('../models/ExpressStoreManager');
+  const [mgrs, admins] = await Promise.all([
+    ExpressStoreManager.find({ store: storeId, isActive: true, role: { $in: ['owner', 'manager'] }, user: { $ne: null } }).select('user').lean(),
+    User.find({ $or: [{ role: 'superAdmin' }, { role: 'admin', 'permissions.express': true }] }).select('_id').lean(),
+  ]);
+  return [...new Set([...mgrs.map(m => String(m.user)), ...admins.map(a => String(a._id))])];
+}
+async function pushStaff(order, title, body, tag) {
+  try {
+    const { notifyUser } = require('../utils/pushNotification');
+    const ids = await staffUserIds(order.store);
+    await Promise.all(ids.map(id => notifyUser(id, { title, body, url: '/express/owner', tag: tag || `express-${order.orderId}` })));
+  } catch (e) { console.warn('[express.pushStaff]', e.message); }
+}
+const WA_STAFF_ON = () => String(process.env.EXPRESS_WA_ALERTS || '').toLowerCase() === 'on';
+
 async function notifyExpressAdminNewOrder(order) {
   try {
     if (order.isDemoOrder) return; // demo-account test orders are not real orders
+    if (order.pricing?.total != null) pushStaff(order, 'New Express order 🔔', `#${order.orderId} · ₹${order.pricing.total} — please confirm it`, `express-new-${order.orderId}`);
+    if (!WA_STAFF_ON()) return;
     const adminPhone = process.env.EXPRESS_ADMIN_WHATSAPP || EXPRESS_ADMIN_WHATSAPP_DEFAULT;
     const store = await ExpressStore.findById(order.store).select('name').lean();
     const items = (order.items || []).map(i => `${i.name} x${i.quantity}${i.unit ? ' ' + i.unit : ''}`).join(', ');
@@ -211,6 +234,8 @@ const TEAM_LABELS = {
 async function notifyExpressStoreTeam(order, event) {
   try {
     if (!order || order.isDemoOrder) return;
+    // Staff only need to hear about NEW orders (handled by the push above) — not every status change.
+    if (!WA_STAFF_ON() || event !== 'new') return;
     const store = await ExpressStore.findById(order.store).select('name notifyPhones').lean();
     // The numbers the owner added under Team & Alerts PLUS the store's own owner/manager login numbers, so an owner who never
     // filled in the alert list still hears about every new order.
@@ -241,6 +266,24 @@ async function notifyExpressStoreTeam(order, event) {
   }
 }
 
+
+// Keep nagging staff until a paid order is confirmed (every ~10 min, max 12 times). Unpaid orders are ignored.
+async function remindUnconfirmedOrders() {
+  try {
+    const now = Date.now();
+    const orders = await ExpressOrder.find({
+      paymentStatus: 'paid', orderStatus: 'placed', isDemoOrder: { $ne: true },
+      createdAt: { $gte: new Date(now - 3 * 86400000), $lte: new Date(now - 3 * 60000) },
+      $or: [{ confirmReminderAt: null }, { confirmReminderAt: { $lte: new Date(now - 10 * 60000) } }],
+      confirmReminders: { $lt: 12 },
+    }).limit(50);
+    for (const o of orders) {
+      o.confirmReminders = (o.confirmReminders || 0) + 1; o.confirmReminderAt = new Date();
+      await o.save();
+      pushStaff(o, 'Order waiting for confirmation ⏰', `#${o.orderId} · ₹${o.pricing?.total} has not been confirmed yet`, `express-remind-${o.orderId}`);
+    }
+  } catch (e) { console.error('[express.remindUnconfirmedOrders]', e.message); }
+}
 
 // Customer message when the store declines item(s): says what, how much, and where it went.
 async function notifyExpressItemDeclined(order, result, byName) {
@@ -1140,7 +1183,7 @@ const getQuote = async (req, res) => {
     const { deliveryAddress, couponCode } = req.body;
     const priced = await priceCart(req.user._id, deliveryAddress, couponCode, req.body.group);
     // Wallet: shown always (so the customer sees the balance), applied only when asked.
-    const walletBalance = req.user.isDemoAccount ? 0 : await walletSvc.getBalance(req.user._id);
+    const walletBalance = req.user.isDemoAccount ? 0 : await walletSvc.getBalance(req.user._id, priced.cart?.store);
     const walletApplied = req.body.useWallet ? Math.min(walletBalance, priced.total) : 0;
     res.json({
       walletBalance, walletApplied, payable: Math.max(0, priced.total - walletApplied),
@@ -1219,7 +1262,7 @@ const createRazorpayOrder = async (req, res) => {
     const isDemo = !!req.user.isDemoAccount;
     // Wallet part (never for demo accounts). Remainder goes through Razorpay.
     const useWallet = !!req.body.useWallet && !isDemo;
-    const walletApplied = useWallet ? Math.min(await walletSvc.getBalance(req.user._id), priced.total) : 0;
+    const walletApplied = useWallet ? Math.min(await walletSvc.getBalance(req.user._id, priced.cart.store), priced.total) : 0;
     const payable = Math.max(0, Math.round((priced.total - walletApplied) * 100) / 100);
     const walletOnly = !isDemo && useWallet && payable <= 0;
     const refundPreference = req.body.refundPreference === 'source' ? 'source' : 'wallet';
@@ -1274,7 +1317,7 @@ const createRazorpayOrder = async (req, res) => {
 
     // Entire bill covered by the wallet → take the money now and confirm straight away.
     if (walletOnly) {
-      const taken = await walletSvc.debitUpTo(req.user._id, priced.total, 'wallet_applied', { orderId, orderRef: order._id, note: 'Express order' });
+      const taken = await walletSvc.debitUpTo(req.user._id, priced.total, 'wallet_applied', { orderId, orderRef: order._id, note: 'Express order', storeId: priced.cart.store });
       if (taken < priced.total) {
         if (taken > 0) await walletSvc.credit(req.user._id, taken, 'refund_fallback', { orderId, orderRef: order._id, note: 'Wallet changed during checkout — reversed' });
         await ExpressOrder.deleteOne({ _id: order._id });
@@ -1314,8 +1357,9 @@ async function confirmExpressPayment(order, { razorpayPaymentId, razorpaySignatu
   order.paymentStatus = 'paid';
   order.razorpayPaymentId = razorpayPaymentId;
   order.razorpaySignature = razorpaySignature || null;
-  order.orderStatus = 'confirmed';
-  order.timeline.push({ status: 'confirmed', note: 'Payment received' });
+  // Payment received → order stays 'placed' until the store owner/admin confirms it by hand.
+  order.orderStatus = 'placed';
+  order.timeline.push({ status: 'placed', note: 'Payment received — awaiting store confirmation' });
   // Razorpay's own cut — flat 2% of what the customer actually paid,
   // online payments only (never for demo orders, which never really pay
   // Razorpay anything). Matches the same rate Koyambedu Daily's P&L uses
@@ -1327,14 +1371,14 @@ async function confirmExpressPayment(order, { razorpayPaymentId, razorpaySignatu
   // Wallet share of a part-wallet/part-card order is taken once, now that the
   // card part has actually been paid.
   if ((order.pricing.walletApplied || 0) > 0 && !order.pricing.walletDebited) {
-    const got = await walletSvc.debitUpTo(order.buyer, order.pricing.walletApplied, 'wallet_applied', { orderId: order.orderId, orderRef: order._id, note: 'Express order' });
+    const got = await walletSvc.debitUpTo(order.buyer, order.pricing.walletApplied, 'wallet_applied', { orderId: order.orderId, orderRef: order._id, note: 'Express order', storeId: order.store });
     order.pricing.walletDebited = true;
     if (got < order.pricing.walletApplied) {
       order.notes = (order.notes ? order.notes + ' | ' : '') + `Wallet shortfall ₹${Math.round((order.pricing.walletApplied - got) * 100) / 100} at payment time — review.`;
     }
   }
   await order.save();
-  notifyExpressBuyer(order, 'confirmed').catch(() => {});
+  notifyExpressBuyer(order, 'placed').catch(() => {});
   notifyExpressAdminNewOrder(order).catch(() => {});
   notifyExpressStoreTeam(order, 'new').catch(() => {});
 
@@ -1563,7 +1607,11 @@ const getMyWallet = async (req, res) => {
   try {
     const ExpressWallet = require('../models/ExpressWallet');
     const w = await ExpressWallet.findOne({ user: req.user._id }).lean();
-    res.json({ success: true, balance: w?.balance || 0, transactions: (w?.transactions || []).slice(-30).reverse() });
+    const ExpressStore = require('../models/ExpressStore');
+    const credits = (w?.storeCredits || []).filter(c => c.balance > 0);
+    const names = credits.length ? await ExpressStore.find({ _id: { $in: credits.map(c => c.store) } }).select('name').lean() : [];
+    const storeCredits = credits.map(c => ({ store: c.store, name: names.find(n => String(n._id) === String(c.store))?.name || 'Store', balance: c.balance }));
+    res.json({ success: true, balance: w?.balance || 0, storeCredits, total: (w?.balance || 0) + storeCredits.reduce((a, c) => a + c.balance, 0), transactions: (w?.transactions || []).slice(-30).reverse() });
   } catch (err) { fail(res, 500, 'Failed to load wallet'); }
 };
 
@@ -1616,8 +1664,15 @@ const getInvoice = async (req, res) => {
     const { getOrIssueInvoice } = require('../utils/expressInvoice');
     const invoice = await getOrIssueInvoice(order);
     if (!invoice) return fail(res, 404, order.orderStatus === 'cancelled' ? 'No invoice — this order was cancelled and fully refunded' : 'Invoice not available');
+    // Every wallet movement for this order (money used, refunds for declined items) so the invoice accounts for all of it
+    let walletTransactions = [];
+    try {
+      const w = await require('../models/ExpressWallet').findOne({ user: order.buyer }).select('transactions').lean();
+      walletTransactions = (w?.transactions || []).filter(t => String(t.orderRef) === String(order._id) || t.orderId === order.orderId)
+        .map(t => ({ type: t.type, category: t.category, amount: t.amount, note: t.note, at: t.at }));
+    } catch { /* invoice still loads */ }
     const buyer = { name: order.deliveryAddress?.name, phone: order.deliveryAddress?.phone, addressLine: order.deliveryAddress?.addressLine, landmark: order.deliveryAddress?.landmark, city: order.deliveryAddress?.city, pincode: order.deliveryAddress?.pincode };
-    res.json({ success: true, invoice, buyer, deliverySlot: order.deliverySlot || null, placedAt: order.createdAt, orderId: order.orderId, orderStatus: order.orderStatus });
+    res.json({ success: true, invoice, walletTransactions, buyer, deliverySlot: order.deliverySlot || null, placedAt: order.createdAt, orderId: order.orderId, orderStatus: order.orderStatus });
   } catch (err) {
     console.error('[express.getInvoice]', err);
     fail(res, 500, 'Failed to load invoice');
@@ -1636,5 +1691,6 @@ module.exports = {
   getMyOrders, getMyOrder, cancelMyOrder,
   notifyExpressBuyer,
   notifyExpressStoreTeam,
+  remindUnconfirmedOrders,
   notifyExpressItemDeclined,
 };

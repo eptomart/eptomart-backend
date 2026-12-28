@@ -1341,7 +1341,7 @@ const ADMIN_ORDER_STEPS = ['placed', 'confirmed', 'preparing', 'packed', 'out_fo
 const adminListOrders = async (req, res) => {
   try {
     // Cross-store search: date, store, status, payment, item, location, customer.
-    const out = await require('../utils/expressOrderQuery').searchOrders(req.query, { populateStore: true, defaultPayment: 'all' });
+    const out = await require('../utils/expressOrderQuery').searchOrders(req.query, { populateStore: true, defaultPayment: 'paid' });
     res.json({ success: true, ...out });
   } catch (err) {
     console.error('[express.adminListOrders]', err);
@@ -1352,7 +1352,7 @@ const adminListOrders = async (req, res) => {
 // GET /orders/export — CSV of everything matching the same filters
 const adminExportOrders = async (req, res) => {
   try {
-    const csv = await require('../utils/expressOrderQuery').ordersCsv(req.query, { defaultPayment: 'all' });
+    const csv = await require('../utils/expressOrderQuery').ordersCsv(req.query, { defaultPayment: 'paid' });
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="express-orders-${new Date().toISOString().slice(0, 10)}.csv"`);
     res.send('\uFEFF' + csv);
@@ -1398,28 +1398,20 @@ const adminUpdateOrderStatus = async (req, res) => {
     const order = await ExpressOrder.findById(orderId);
     if (!order) return fail(res, 404, 'Order not found');
     if (order.orderStatus === 'cancelled') return fail(res, 400, 'Order was already cancelled');
-    if (order.orderStatus === 'delivered' && status !== 'delivered') {
-      return fail(res, 400, 'Order is already delivered');
-    }
 
     if (status === 'cancelled') {
       order.orderStatus = 'cancelled';
       order.cancelReason = note || order.cancelReason || 'Cancelled by admin';
     } else {
       if (!ADMIN_ORDER_STEPS.includes(status)) return fail(res, 400, 'Invalid status');
-      const currentIdx = ADMIN_ORDER_STEPS.indexOf(order.orderStatus);
-      const nextIdx = ADMIN_ORDER_STEPS.indexOf(status);
-      if (currentIdx !== -1 && nextIdx <= currentIdx) {
-        return fail(res, 400, `Order is already at "${order.orderStatus}" or further along`);
-      }
+      if (order.orderStatus === status) return fail(res, 400, `Order is already "${status}"`);
       if (status === 'out_for_delivery') { const rerr = applyRider(order, req.body, req.user?.name || 'Admin'); if (rerr) return fail(res, 400, rerr); }
       order.orderStatus = status;
     }
 
     order.timeline.push({ status, note: note || `Marked ${status.replace(/_/g, ' ')} by admin` });
     await order.save();
-    notifyExpressBuyer(order, status).catch(() => {});
-    notifyExpressStoreTeam(order, status).catch(() => {});
+    if (status !== 'placed') notifyExpressBuyer(order, status).catch(() => {});
 
     res.json({ success: true, order });
   } catch (err) {
@@ -2480,7 +2472,69 @@ const assignStoreOwner = async (req, res) => {
   }
 };
 
+// ── Admin: decline items + refund (same engine as the store owner's) ──
+const adminPreviewDecline = async (req, res) => {
+  try {
+    const refundSvc = require('../services/expressRefundService');
+    const order = await ExpressOrder.findById(req.params.orderId);
+    if (!order) return fail(res, 404, 'Order not found');
+    const ids = String(req.query.itemIds || '').split(',').filter(Boolean);
+    const c = refundSvc.computeRefund(order, ids);
+    const walletPaid = order.pricing.walletApplied || 0;
+    res.json({
+      success: true, amount: c.amount, fullDecline: c.fullDecline, refundPreference: order.refundPreference,
+      paidByWallet: walletPaid, paidByCard: Math.round(((order.pricing.total || 0) - walletPaid) * 100) / 100, isDemo: !!order.isDemoOrder,
+      items: c.perLine.map(l => ({ _id: l.item._id, name: l.item.name, refund: l.refund })),
+      note: c.fullDecline ? 'All items declined — the order will be cancelled and delivery + platform fees refunded too.' : null,
+    });
+  } catch (err) { fail(res, 500, 'Failed to preview refund'); }
+};
+const adminDeclineItems = async (req, res) => {
+  try {
+    const refundSvc = require('../services/expressRefundService');
+    const Razorpay = require('razorpay');
+    const order = await ExpressOrder.findById(req.params.orderId);
+    if (!order) return fail(res, 404, 'Order not found');
+    const razorpay = (!order.isDemoOrder && process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET)
+      ? new Razorpay({ key_id: process.env.RAZORPAY_KEY_ID, key_secret: process.env.RAZORPAY_KEY_SECRET }) : null;
+    const result = await refundSvc.declineItems(order, {
+      itemIds: req.body.itemIds, code: req.body.code, reason: req.body.reason, actorName: `${req.user?.name || 'Admin'} (admin)`, razorpay,
+    });
+    require('./expressCustomerController').notifyExpressItemDeclined(order, result, req.user?.name || 'Admin').catch(() => {});
+    res.json({ success: true, order, refund: result });
+  } catch (err) {
+    if (err.statusCode) return fail(res, err.statusCode, err.message);
+    console.error('[express.adminDeclineItems]', err);
+    fail(res, 500, 'Failed to decline items');
+  }
+};
+
+const adminWalletLookup = async (req, res) => {
+  try {
+    const User = require('../models/User'); const ws = require('../services/expressWalletService');
+    const p = String(req.query.phone || '').replace(/\D/g, '').slice(-10);
+    const u = p.length === 10 ? await User.findOne({ phone: p }).select('name phone').lean() : null;
+    if (!u) return fail(res, 404, 'No customer found with this mobile number');
+    const v = await ws.getView(u._id);
+    res.json({ success: true, customer: { name: u.name, phone: u.phone }, general: v.general, storeCredits: v.storeCredits });
+  } catch (err) { fail(res, 500, 'Lookup failed'); }
+};
+const adminWalletCredit = async (req, res) => {
+  try {
+    const User = require('../models/User'); const ws = require('../services/expressWalletService');
+    const p = String(req.body.phone || '').replace(/\D/g, '').slice(-10);
+    const u = p.length === 10 ? await User.findOne({ phone: p }).select('name phone').lean() : null;
+    if (!u) return fail(res, 404, 'No customer found with this mobile number');
+    const amount = Math.round((Number(req.body.amount) || 0) * 100) / 100;
+    if (!(amount > 0) || amount > 100000) return fail(res, 400, 'Enter an amount between ₹1 and ₹1,00,000');
+    await ws.credit(u._id, amount, 'admin_credit', { note: String(req.body.note || '').slice(0, 120) || 'Added by Eptomart admin', by: req.user?.name || 'Admin' });
+    res.json({ success: true, message: `₹${amount} added to ${u.name || u.phone}'s Express wallet (usable at every store)` });
+  } catch (err) { console.error('[express.adminWalletCredit]', err); fail(res, 500, 'Failed to add wallet money'); }
+};
+
 module.exports = {
+  adminWalletLookup, adminWalletCredit,
+  adminPreviewDecline, adminDeclineItems,
   _bulk: { upsertOnlineListing, ensureAdminCategory, descriptionSystem: EXPRESS_DESCRIPTION_SYSTEM },
   listAdminCategories, createAdminCategory,
   listStores, createStore, updateStore, toggleStoreActive, toggleOnlineShop, togglePauseStore, archiveStore,

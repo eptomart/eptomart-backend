@@ -132,6 +132,8 @@ const expressOrderSchema = new Schema({
   razorpaySignature: String,
   isDemoOrder: { type: Boolean, default: false },
 
+  confirmReminders: { type: Number, default: 0 },
+  confirmReminderAt: { type: Date, default: null },
   cancelReason: String,
   notes: String,
 

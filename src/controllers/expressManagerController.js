@@ -42,9 +42,9 @@ const getDashboard = async (req, res) => {
     const today = new Date(); today.setHours(0, 0, 0, 0);
 
     const [pendingOrders, todayOrders, deliveredToday, lowStockCount] = await Promise.all([
-      ExpressOrder.countDocuments({ store: storeId, orderStatus: { $in: ['confirmed', 'preparing', 'packed', 'out_for_delivery'] } }),
+      ExpressOrder.countDocuments({ store: storeId, paymentStatus: 'paid', orderStatus: { $in: ['placed', 'confirmed', 'preparing', 'packed', 'out_for_delivery'] } }),
       ExpressOrder.countDocuments({ store: storeId, createdAt: { $gte: today }, paymentStatus: 'paid' }),
-      ExpressOrder.countDocuments({ store: storeId, orderStatus: 'delivered', updatedAt: { $gte: today } }),
+      ExpressOrder.countDocuments({ store: storeId, paymentStatus: 'paid', orderStatus: 'delivered', updatedAt: { $gte: today } }),
       ExpressStoreProduct.countDocuments({ store: storeId, stockQty: { $lt: 5 } }),
     ]);
 
@@ -301,7 +301,7 @@ const exportMyOrders = async (req, res) => {
   }
 };
 
-const FULFILMENT_STEPS = ['confirmed', 'preparing', 'packed', 'out_for_delivery', 'delivered'];
+const FULFILMENT_STEPS = ['placed', 'confirmed', 'preparing', 'packed', 'out_for_delivery', 'delivered'];
 
 
 // Rider details captured when an order goes out for delivery (name required, 10-digit phone optional).
@@ -324,22 +324,16 @@ const updateOrderStatus = async (req, res) => {
     if (!order) return fail(res, 404, 'Order not found');
     if (order.orderStatus === 'cancelled') return fail(res, 400, 'Order was cancelled');
 
-    // Fulfilment only moves forward — a manager can't accidentally (or
-    // otherwise) send an order backward through the timeline, e.g.
-    // "delivered" back to "confirmed".
-    const currentIdx = FULFILMENT_STEPS.indexOf(order.orderStatus);
-    const nextIdx = FULFILMENT_STEPS.indexOf(status);
-    if (currentIdx !== -1 && nextIdx <= currentIdx) {
-      return fail(res, 400, `Order is already at "${order.orderStatus}" or further along`);
-    }
+    // Owners/managers may set any status (placed … delivered) — e.g. to correct a mis-tap.
+    if (order.orderStatus === status) return fail(res, 400, `Order is already "${status}"`);
+    if (order.paymentStatus !== 'paid') return fail(res, 400, 'Order is not paid yet');
 
     if (status === 'out_for_delivery') { const rerr = applyRider(order, req.body, req.manager.name); if (rerr) return fail(res, 400, rerr); }
     order.orderStatus = status;
     const riderNote = status === 'out_for_delivery' && order.rider?.name ? ` — rider ${order.rider.name}${order.rider.phone ? ` (${order.rider.phone})` : ''}` : '';
     order.timeline.push({ status, note: note || `Marked ${status.replace(/_/g, ' ')} by ${req.manager.name} (${req.managerRole || 'owner'})${riderNote}` });
     await order.save();
-    notifyExpressBuyer(order, status).catch(() => {});
-    notifyExpressStoreTeam(order, status).catch(() => {});
+    if (status !== 'placed') notifyExpressBuyer(order, status).catch(() => {});
 
     res.json({ success: true, order });
   } catch (err) {

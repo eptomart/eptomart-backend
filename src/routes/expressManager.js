@@ -58,6 +58,10 @@ router.post ('/orders/:orderId/decline-items',   ...ops, ctrl.declineOrderItems)
 // ── Store OWNER tools (all scoped to the caller's own store) ─────────────
 router.get  ('/owner-access',               protect, owner.ownerAccess);
 router.get  ('/owner/overview',             ...money, owner.overview);
+router.get  ('/owner/purchases',            ...money, owner.purchasesReport);
+router.post ('/owner/purchases/apply-costs', ...ownerO, owner.applyPurchaseCosts);
+router.get  ('/owner/wallet/lookup',        ...ownerO, owner.ownerWalletLookup);
+router.post ('/owner/wallet/credit',        ...ownerO, owner.ownerWalletCredit);
 router.get  ('/owner/catalog',              ...ownerO, owner.listCatalog);
 // Sub-stores assigned to this store by the admin (owner can only ever touch their own store's)
 const subCtrl = require('../controllers/expressSubStoreController');

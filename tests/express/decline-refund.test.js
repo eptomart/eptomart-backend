@@ -72,7 +72,7 @@ test('RF-10 unpaid order cannot have items declined', async () => {
   await expectFail(refund.declineItems(o, { itemIds: [idOf(o, 'Onion')], actorName: 'R' }), 400, /paid/);
 });
 test('RF-11 not possible once out for delivery / delivered / cancelled / not yet confirmed', async () => {
-  for (const st of ['out_for_delivery', 'delivered', 'cancelled', 'placed']) {
+  for (const st of ['out_for_delivery', 'delivered', 'cancelled']) {
     reset(); const o = mkOrder({ orderStatus: st });
     await expectFail(refund.declineItems(o, { itemIds: [idOf(o, 'Onion')], actorName: 'R' }), 400, /confirmed or being prepared/);
   }

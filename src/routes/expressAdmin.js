@@ -124,6 +124,10 @@ router.get  ('/orders',                     protectAdmin, ctrl.adminListOrders);
 router.get  ('/orders-export',              protectAdmin, ctrl.adminExportOrders);
 router.get  ('/orders/:orderId',            protectAdmin, ctrl.adminGetOrder);
 router.patch('/orders/:orderId/status',     protectAdmin, ctrl.adminUpdateOrderStatus);
+router.get  ('/wallet/lookup', protectAdmin, ctrl.adminWalletLookup);
+router.post ('/wallet/credit', protectAdmin, ctrl.adminWalletCredit);
+router.get  ('/orders/:orderId/decline-preview', protectAdmin, ctrl.adminPreviewDecline);
+router.post ('/orders/:orderId/decline-items',   protectAdmin, ctrl.adminDeclineItems);
 router.patch('/orders/:orderId/charges',    protectAdmin, ctrl.adminSetOrderCharges);
 
 // Bill-wise + overall profit report (online orders)

@@ -100,7 +100,8 @@ const autoSeed = async () => {
 connectDB().then(autoSeed).then(async () => {
   await require('./src/middleware/marketContext').ensureDefaultMarket();
   await require('./src/utils/marketScopeInstaller').dropLegacyIndexes();
-}).catch(() => {});
+}).catch(() => {}).then(() => require('./src/services/expressAvailability').moveGlobalOffsToStores())
+  .catch(e => console.error('[express] moving switches to store level failed (will retry on next start):', e.message));
 
 // ─── Security Middleware ──────────────────────
 // ─── Helmet — Security Headers ───────────────

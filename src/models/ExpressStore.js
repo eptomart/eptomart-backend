@@ -143,6 +143,12 @@ const expressStoreSchema = new mongoose.Schema({
     freeDeliveryDistanceKm: { type: Number, default: 5, min: 0 },
     distanceStepKm: { type: Number, default: 2, min: 0.1 },
     distanceChargePerStep: { type: Number, default: 0, min: 0 },
+    // Minimum order VALUE by distance, set by the store ("within X km → at least ₹Y"). Empty = no minimum order.
+    // A customer beyond the last row needs the last row's amount. See expressPricingService.minOrderForDistance.
+    minOrderTiers: {
+      type: [{ _id: false, maxDistanceKm: { type: Number, required: true, min: 0 }, minOrderValue: { type: Number, required: true, min: 0 } }],
+      default: [],
+    },
     // This store's own delivery-TIME tiers ("within X km → Y minutes"). Empty = use the platform
     // default tiers from ExpressMarginConfig. Set by the store owner or admin.
     deliveryTimeTiers: {

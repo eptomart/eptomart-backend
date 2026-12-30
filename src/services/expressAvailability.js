@@ -7,6 +7,7 @@ const ExpressStoreProduct = require('../models/ExpressStoreProduct');
 const ExpressSubStore = require('../models/ExpressSubStore');
 
 const lc = (s) => String(s || '').trim().toLowerCase();
+const nameRx = (s) => new RegExp(`^${String(s || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');   // whole name, any letter case
 
 async function globallyOffCategories() {
   const rows = await ExpressCategory.find({ store: null, isActive: false }).select('name').lean();
@@ -105,4 +106,29 @@ async function cartIssues(storeId, productIds, storeDoc) {
   return out;
 }
 
-module.exports = { globallyOffCategories, lineGroups, mainMeta, groupMode, lc, listReasons, resolveReason, cartIssues };
+// Switches are per store now. Anything still switched off for ALL stores is copied to every store it applied to (keeping the
+// reason), then the all-stores flag is cleared — so nothing reappears by itself and each store can switch it back on.
+// Runs at startup; safe to repeat: the shared flag is cleared only after every store has its own copy.
+async function moveGlobalOffsToStores() {
+  const [cats, subs] = await Promise.all([
+    ExpressCategory.find({ store: null, isActive: false }).select('name offReason').lean(),
+    ExpressSubStore.find({ isActive: false }).select('name offReason').lean(),
+  ]);
+  const closure = (kind, key, reason) => ({ kind, key, reason: reason || 'Temporarily unavailable — back soon', at: new Date(), by: 'Eptomart' });
+  for (const c of cats) {
+    // A store that already hides it keeps its own reason
+    await ExpressStore.updateMany({ 'shopLayout.hiddenCategories': { $not: nameRx(c.name) } },
+      { $push: { 'shopLayout.hiddenCategories': c.name, closures: closure('category', c.name, c.offReason) } });
+    await ExpressCategory.updateOne({ _id: c._id }, { $set: { isActive: true, offReason: null } });
+  }
+  for (const d of subs) {
+    await ExpressStore.updateMany({ 'subStores.assignments': { $elemMatch: { subStore: d._id, isVisible: { $ne: false } } } },
+      { $set: { 'subStores.assignments.$[a].isVisible': false }, $push: { closures: closure('subStore', String(d._id), d.offReason) } },
+      { arrayFilters: [{ 'a.subStore': d._id }] });
+    await ExpressSubStore.updateOne({ _id: d._id }, { $set: { isActive: true, offReason: null } });
+  }
+  if (cats.length || subs.length) console.log(`[express] moved ${cats.length} category and ${subs.length} sub-store switch-offs to store level`);
+  return { categories: cats.length, subStores: subs.length };
+}
+
+module.exports = { nameRx, moveGlobalOffsToStores, globallyOffCategories, lineGroups, mainMeta, groupMode, lc, listReasons, resolveReason, cartIssues };

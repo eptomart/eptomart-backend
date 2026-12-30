@@ -217,7 +217,7 @@ const updateDeliveryFeeConfig = async (req, res) => {
     const { storeId } = req.params;
     const {
       minOrderForFreeDelivery, deliveryFeeBelowMinimum,
-      maxDeliveryDistanceKm, freeDeliveryDistanceKm, distanceStepKm, distanceChargePerStep, deliveryTimeTiers,
+      maxDeliveryDistanceKm, freeDeliveryDistanceKm, distanceStepKm, distanceChargePerStep, deliveryTimeTiers, minOrderTiers,
     } = req.body || {};
 
     const store = await ExpressStore.findById(storeId);
@@ -271,6 +271,19 @@ const updateDeliveryFeeConfig = async (req, res) => {
       }
       cleaned.sort((x, y) => x.maxDistanceKm - y.maxDistanceKm);
       store.deliveryFeeConfig.deliveryTimeTiers = cleaned;
+    }
+    // Minimum order value by distance — [] removes the minimum
+    if (minOrderTiers !== undefined) {
+      if (!Array.isArray(minOrderTiers) || minOrderTiers.length > 20) return fail(res, 400, 'Minimum order can have up to 20 distance rows');
+      const cleaned = [];
+      for (const t of minOrderTiers) {
+        const km = Number(t?.maxDistanceKm), amt = Math.round(Number(t?.minOrderValue));
+        if (!Number.isFinite(km) || km <= 0 || !Number.isFinite(amt) || amt < 1 || amt > 100000) return fail(res, 400, 'Each minimum order row needs a distance above 0 km and an amount between ₹1 and ₹1,00,000');
+        if (cleaned.some(c => c.maxDistanceKm === km)) return fail(res, 400, `There are two minimum order rows for ${km} km`);
+        cleaned.push({ maxDistanceKm: km, minOrderValue: amt });
+      }
+      cleaned.sort((x, y) => x.maxDistanceKm - y.maxDistanceKm);
+      store.deliveryFeeConfig.minOrderTiers = cleaned;
     }
     await store.save();
 

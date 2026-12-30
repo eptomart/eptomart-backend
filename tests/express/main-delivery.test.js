@@ -28,18 +28,13 @@ test('MD-03 same-day sub-store items are NOT held back by a pre-order main shop 
   assert.equal(gm.get(ID(8)).key, 'sameday'); assert.equal(gm.get(ID(8)).mode, 'same_day');
 });
 
-test('MD-04 owner can set it; invalid mode rejected; admin switch updates every store', async () => {
+test('MD-04 owner can set it; invalid mode rejected', async () => {
   let r = fakeRes(); await avail.ownerSet({ manager: { store: ID(1) }, body: { mainDelivery: { mode: 'x' } } }, r); assert.equal(r.statusCode, 400);
   let upd; Store.updateOne = async (q, u) => { upd = u; return { matchedCount: 1 }; };
   Store.findById = () => chain({ mainDelivery: { mode: 'prebook', minDays: 2, maxDays: 4 }, subStores: {} });
   require('../../src/models/ExpressOnlineListing').find = () => chain([]); require('../../src/models/ExpressCategory').find = () => chain([]);
   r = fakeRes(); await avail.ownerSet({ manager: { store: ID(1) }, body: { mainDelivery: { mode: 'prebook', minDays: 2, maxDays: 4 } } }, r);
   assert.deepEqual(upd.$set.mainDelivery, { mode: 'prebook', minDays: 2, maxDays: 4 });
-  let all; Store.updateMany = async (q, u) => { all = { q, u }; return {}; };
-  Store.find = () => chain([{ mainDelivery: { mode: 'prebook', minDays: 2, maxDays: 4 } }]);
-  require('../../src/models/ExpressSubStore').find = () => chain([]);
-  r = fakeRes(); await avail.adminSet({ body: { mainDelivery: { mode: 'prebook', minDays: 3 } } }, r);
-  assert.deepEqual(all.q, {}); assert.equal(all.u.$set.mainDelivery.minDays, 3);
 });
 
 test('AL-01 store alerts also reach the owner/manager login numbers (not only the Team & Alerts list)', async () => {

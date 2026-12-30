@@ -62,21 +62,15 @@ test('SS-06 report groups by sub-store; null → Main shop', async () => {
   assert.deepEqual(r.body.rows.map(x => x.name), ['Proteins', 'Main shop']); assert.equal(r.body.totalSales, 1300.46);
 });
 
-test('SS-DR delivery rule: validated, and "apply to all stores" pushes it onto every assignment of that sub-store', async () => {
+test('SS-DR delivery rule: validated, and editing it never overwrites the rules stores already have', async () => {
   assert.equal(c._cleanDef({ name: 'X', deliveryMode: 'teleport' }).error, 'Choose same-day, pre-book or both');
   const { o } = c._cleanDef({ name: 'Hampers', deliveryMode: 'prebook', prebookMinDays: 2, prebookMaxDays: 1 });
   assert.equal(o.deliveryMode, 'prebook'); assert.equal(o.prebookMinDays, 2); assert.equal(o.prebookMaxDays, 2);   // max never below min
   const doc = { _id: ID(4), name: 'Hampers', save: async () => {} };
   Def.findById = async () => doc;
   Store.find = () => chain([{ _id: ID(8) }]);
-  let call; Store.updateMany = async (q, u, opts) => { call = { q, u, opts }; return { modifiedCount: 3 }; };
+  let call = null; Store.updateMany = async (...x) => { call = x; return {}; };
   const res = fakeRes();
   await c.updateDef({ params: { id: ID(4) }, body: { deliveryMode: 'prebook', prebookMinDays: 2, prebookMaxDays: 5, applyToAll: true } }, res);
-  assert.equal(res.body.applied, 3);
-  assert.equal(call.u.$set['subStores.assignments.$[a].deliveryMode'], 'prebook');
-  assert.equal(call.u.$set['subStores.assignments.$[a].prebookMinDays'], 2);
-  // without applyToAll the stores are left alone
-  call = null; const r2 = fakeRes();
-  await c.updateDef({ params: { id: ID(4) }, body: { deliveryMode: 'both' } }, r2);
-  assert.equal(call, null); assert.equal(r2.body.applied, 0);
+  assert.equal(res.statusCode, 200); assert.equal(doc.deliveryMode, 'prebook'); assert.equal(call, null);
 });

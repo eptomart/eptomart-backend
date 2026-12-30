@@ -19,7 +19,7 @@ const ExpressBanner       = require('../models/ExpressBanner');
 const ExpressHoldWaitlist = require('../models/ExpressHoldWaitlist');
 const EptoFreshCoupon     = require('../models/EptoFreshCoupon');
 const { forUser } = require('../utils/couponUser');
-const { computeSellingPrice, toKgEquivalent, distanceKm, computeDeliveryFee, computeDistanceSurcharge, computeDeliveryEta, slotAlreadyStarted, roundRupee } = require('../services/expressPricingService');
+const { computeSellingPrice, toKgEquivalent, distanceKm, computeDeliveryFee, computeDistanceSurcharge, computeDeliveryEta, minOrderForDistance, slotAlreadyStarted, roundRupee } = require('../services/expressPricingService');
 const { sendTemplateWhatsApp, sendMetaWhatsApp } = require('../utils/sendWhatsApp');
 
 const fail = (res, status, message) => res.status(status).json({ success: false, message });
@@ -1162,7 +1162,11 @@ async function priceCart(userId, deliveryAddress, couponCode, group) {
   // so it's always shown as its own line item.
   const platformFee = roundRupee(config.platformFeeAmount ?? 75);
   const total = Math.max(0, roundRupee(roundedSubtotal + deliveryFee + platformFee - couponDiscount));
+  // This store's minimum order for the customer's distance, compared with the item total (before coupons and fees).
+  // The quote only reports it; createRazorpayOrder refuses the order.
+  const minOrderValue = minOrderForDistance(distKm, store);
   return {
+    minOrderValue, minOrderShortBy: Math.max(0, minOrderValue - roundedSubtotal),
     cart, group: chosen, groupMeta, items, subtotal: roundedSubtotal, deliveryFee, platformFee, total, totalWeightKg,
     itemsProcurementCost: Math.round(itemsProcurementCost * 100) / 100,
     largeOrderWarning: totalWeightKg > threshold, distanceKm: distKm,
@@ -1193,6 +1197,7 @@ const getQuote = async (req, res) => {
       distanceKm: priced.distanceKm, estimatedDeliveryMinutes: priced.estimatedDeliveryMinutes,
       minOrderForFreeDelivery: priced.minOrderForFreeDelivery, deliveryFeeBelowMinimum: priced.deliveryFeeBelowMinimum,
       platformFee: priced.platformFee,
+      minOrderValue: priced.minOrderValue, minOrderShortBy: priced.minOrderShortBy,
       valueFee: priced.valueFee, distanceSurcharge: priced.distanceSurcharge,
       freeDeliveryDistanceKm: priced.freeDeliveryDistanceKm, distanceStepKm: priced.distanceStepKm,
       distanceChargePerStep: priced.distanceChargePerStep, maxDeliveryDistanceKm: priced.maxDeliveryDistanceKm,
@@ -1249,6 +1254,12 @@ const createRazorpayOrder = async (req, res) => {
     const INSTR = ['leave_at_door', 'call_before', 'no_bell', 'hand_to_me', 'security'];
     const deliveryInstructions = (Array.isArray(req.body.deliveryInstructions) ? req.body.deliveryInstructions : []).filter(x => INSTR.includes(x));
     const priced = await priceCart(req.user._id, deliveryAddress, couponCode, req.body.group);
+    if (priced.minOrderShortBy > 0) {
+      return res.status(400).json({
+        success: false, belowMinOrder: true, minOrderValue: priced.minOrderValue, minOrderShortBy: priced.minOrderShortBy,
+        message: `Minimum order for your distance (${priced.distanceKm} km) is ₹${priced.minOrderValue}. Please add items worth ₹${priced.minOrderShortBy} more.`,
+      });
+    }
     // Pre-book sub-store: only a future date inside the owner's window — never Quick Delivery or today
     if (priced.groupMeta?.mode === 'prebook' || (priced.groupMeta?.mode === 'both' && deliverySlot && deliverySlot.date && deliverySlot.date > istDatePlus(0))) {
       const ok = validPrebookSlot(deliverySlot, priced.groupMeta);

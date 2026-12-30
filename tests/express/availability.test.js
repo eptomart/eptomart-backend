@@ -37,11 +37,25 @@ test('AV-04 owner can switch OFF a category (adds to hidden list) and nothing-to
   assert.deepEqual(upd, { $push: { closures: { kind: 'category', key: 'Flowers', reason: 'Closed today for a holiday', at: upd.$push.closures.at, by: 'o' } } });
   r = fakeRes(); await c.ownerSet({ manager: { store: ID(9), name: 'o' }, body: {} }, r); assert.equal(r.statusCode, 400);
 });
-test('AV-05 admin set: sub-store default separate flag saved', async () => {
-  let set; Def.findByIdAndUpdate = async (id, u) => { set = u.$set; return { _id: id }; };
-  Def.find = () => chain([]); const L = require('../../src/models/ExpressOnlineListing'); L.find = () => chain([]); Cat.find = () => chain([]);
-  const r = fakeRes(); await c.adminSet({ body: { subStore: { id: ID(2), separateCheckout: true } } }, r);
-  assert.deepEqual(set, { separateCheckout: true });
+test('AV-05 the all-stores switches are gone: admin set is refused and changes nothing', async () => {
+  const boom = async () => { throw new Error('must not write'); };
+  Def.findByIdAndUpdate = boom; Cat.updateOne = boom; Store.updateMany = boom;
+  for (const body of [{ subStore: { id: ID(2), isActive: false } }, { category: { name: 'Flowers', isActive: false }, reason: ID(5) }, { mainDelivery: { mode: 'prebook' } }]) {
+    const r = fakeRes(); await c.adminSet({ body }, r); assert.equal(r.statusCode, 410);
+  }
+  const { _cleanDef } = require('../../src/controllers/expressSubStoreController');
+  assert.equal('isActive' in _cleanDef({ isActive: false, name: 'x' }, true).o, false);   // nor through the sub-store form
+});
+test('AV-08 old all-stores switch-offs move to the stores before the shared flag is cleared', async () => {
+  const calls = [];
+  Cat.find = () => chain([{ _id: ID(1), name: 'Cut Fruits (500g)', offReason: 'Holiday' }]); Def.find = () => chain([{ _id: ID(2), name: 'Flowers', offReason: null }]);
+  Store.updateMany = async (q, u) => { calls.push(['store', q, u]); return {}; };
+  Cat.updateOne = async (q, u) => { calls.push(['cat', q, u]); }; Def.updateOne = async (q, u) => { calls.push(['def', q, u]); };
+  assert.deepEqual(await svc.moveGlobalOffsToStores(), { categories: 1, subStores: 1 });
+  assert.deepEqual(calls.map(x => x[0]), ['store', 'cat', 'store', 'def']);
+  assert.equal(calls[0][2].$push['shopLayout.hiddenCategories'], 'Cut Fruits (500g)'); assert.equal(calls[0][2].$push.closures.reason, 'Holiday');
+  assert.equal(calls[1][2].$set.isActive, true); assert.equal(calls[3][2].$set.isActive, true);
+  assert.ok(svc.nameRx('Cut Fruits (500g)').test('cut fruits (500G)')); assert.ok(!svc.nameRx('Fruits').test('Cut Fruits'));
 });
 
 test('AV-06 pre-book sub-store is always its own checkout and carries its date window', async () => {

@@ -107,6 +107,16 @@ function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
 function roundRupee(n) { return Math.round(Number(n) || 0); }
 
 /**
+ * Minimum order value (₹) this store accepts from a customer at this distance — first row whose maxDistanceKm covers
+ * the customer wins; beyond every row the farthest row's amount applies. No rows = 0 (no minimum).
+ */
+function minOrderForDistance(distanceKmValue, store) {
+  const tiers = [...(store?.deliveryFeeConfig?.minOrderTiers || [])].sort((a, b) => a.maxDistanceKm - b.maxDistanceKm);
+  if (!tiers.length || !Number.isFinite(distanceKmValue)) return 0;
+  return Number((tiers.find(t => distanceKmValue <= t.maxDistanceKm) || tiers[tiers.length - 1]).minOrderValue) || 0;
+}
+
+/**
  * Delivery fee for an order, based purely on order value against this
  * store's own minimum-order threshold:
  *   - subtotal >= minOrderForFreeDelivery → free.
@@ -189,5 +199,6 @@ module.exports = {
   computeDeliveryFee,
   computeDistanceSurcharge,
   computeDeliveryEta,
+  minOrderForDistance,
   roundRupee,
 };

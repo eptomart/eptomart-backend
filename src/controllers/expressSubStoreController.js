@@ -43,7 +43,7 @@ const cleanDef = (b, partial = false) => {
   if (b.accent !== undefined) o.accent = /^#[0-9a-f]{6}$/i.test(String(b.accent)) ? b.accent : '#16a34a';
   if (b.emoji !== undefined) o.emoji = clip(b.emoji, 4);
   if (b.sortOrder !== undefined) o.sortOrder = Math.round(Number(b.sortOrder) || 0);
-  if (b.isActive !== undefined) o.isActive = !!b.isActive;
+  // isActive is ignored on purpose: a sub-store is switched on/off per store (assignment.isVisible), not for all stores
   if (b.separateCheckout !== undefined) o.separateCheckout = !!b.separateCheckout;
   if (b.askGiftMessage !== undefined) o.askGiftMessage = !!b.askGiftMessage;
   if (b.deliveryMode !== undefined) {
@@ -73,18 +73,9 @@ const updateDef = async (req, res) => {
     const d = await ExpressSubStore.findById(req.params.id); if (!d) return fail(res, 404, 'Sub-store not found');
     if (o.name && o.name !== d.name) o.slug = await uniqueSlug(o.name, d._id);
     Object.assign(d, o); await d.save();
-    // "Apply to all stores now": push this sub-store's delivery rule onto every store that already uses it
-    let applied = 0;
-    if ((req.body || {}).applyToAll === true) {
-      const r = await ExpressStore.updateMany(
-        { 'subStores.assignments.subStore': d._id },
-        { $set: { 'subStores.assignments.$[a].deliveryMode': d.deliveryMode || 'same_day', 'subStores.assignments.$[a].prebookMinDays': d.prebookMinDays || 1, 'subStores.assignments.$[a].prebookMaxDays': Math.max(d.prebookMinDays || 1, d.prebookMaxDays || 3) } },
-        { arrayFilters: [{ 'a.subStore': d._id }] },
-      );
-      applied = r.modifiedCount ?? r.nModified ?? 0;
-    }
+    // The delivery rule here is only the starting value for stores that get this sub-store later; each store keeps its own.
     const stores = await ExpressStore.find({ 'subStores.assignments.subStore': d._id }).select('_id').lean(); stores.forEach(s => bust(s._id));
-    res.json({ success: true, subStore: d, applied });
+    res.json({ success: true, subStore: d });
   } catch (e) { console.error('[subStore.update]', e.message); fail(res, 500, 'Could not update the sub-store'); }
 };
 

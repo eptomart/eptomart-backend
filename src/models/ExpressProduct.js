@@ -126,11 +126,12 @@ const expressProductSchema = new mongoose.Schema({
   legacyFruitBasket: { type: mongoose.Schema.Types.ObjectId, ref: 'FruitBasketProduct', default: undefined },
 }, { timestamps: true });
 
-// Every product always carries a valid HSN (4–8 digits): keep what was entered, otherwise assign the likely heading and flag it.
+// Keep the HSN that was entered; otherwise suggest one and flag it. Unclear products stay blank until somebody fills them in.
+// (Koyambedu-linked products have no name here — expressHsnService fills those in from the linked product.)
 expressProductSchema.pre('validate', function (next) {
   const { guessHsn, valid } = require('../utils/expressHsn');
-  if (!valid(this.hsnCode)) { this.hsnCode = guessHsn(this.nameOverride || this.name, this.category); this.hsnAuto = true; }
-  else if (this.isModified('hsnCode')) this.hsnAuto = false;
+  if (!valid(this.hsnCode)) { this.hsnCode = guessHsn(this.nameOverride || this.name, this.category); this.hsnAuto = !!this.hsnCode; }
+  else if (this.isModified('hsnCode') && !(this.isNew && this.hsnAuto)) this.hsnAuto = false;   // a new copy of a product keeps the "guessed" flag
   next();
 });
 expressProductSchema.index({ isActive: 1 });

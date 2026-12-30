@@ -32,13 +32,13 @@ async function credit(userId, amount, category, { orderId, orderRef, note, by } 
 }
 
 // Credit that only `storeId` can spend (owner top-up).
-async function creditStore(userId, storeId, amount, category, { note, by } = {}) {
+async function creditStore(userId, storeId, amount, category, { orderId, orderRef, note, by } = {}) {
   const amt = r2(amount);
   if (!(amt > 0)) return null;
   await ExpressWallet.updateOne({ user: userId }, { $setOnInsert: { user: userId } }, { upsert: true });
   const bumped = await ExpressWallet.updateOne({ user: userId, 'storeCredits.store': storeId }, { $inc: { 'storeCredits.$.balance': amt } });
   if (!bumped.matchedCount && !bumped.n) await ExpressWallet.updateOne({ user: userId, 'storeCredits.store': { $ne: storeId } }, { $push: { storeCredits: { store: storeId, balance: amt } } });
-  await ExpressWallet.updateOne({ user: userId }, { $push: { transactions: { type: 'credit', category, amount: amt, store: storeId, note, by, at: new Date() } } });
+  await ExpressWallet.updateOne({ user: userId }, { $push: { transactions: { type: 'credit', category, amount: amt, orderId, orderRef, store: storeId, note, by, at: new Date() } } });
   return amt;
 }
 
@@ -75,4 +75,19 @@ async function debitUpTo(userId, amount, category, { orderId, orderRef, note, st
   return taken;
 }
 
-module.exports = { getBalance, getView, credit, creditStore, debitUpTo, r2 };
+// How much of an order was paid with store-only credit (from the wallet's own history, so it also works for older orders).
+async function storeCreditUsed(userId, orderId, storeId) {
+  const w = await ExpressWallet.findOne({ user: userId }).select('transactions').lean();
+  return r2((w?.transactions || []).filter((t) => t.type === 'debit' && t.category === 'wallet_applied' && t.store && sid(t.store) === sid(storeId) && t.orderId === orderId)
+    .reduce((a, t) => a + (t.amount || 0), 0));
+}
+
+// Undo a checkout debit: each kind of money goes back where it came from.
+async function reverseDebit(userId, storeId, amount, meta) {
+  const toStore = r2(Math.min(amount, await storeCreditUsed(userId, meta.orderId, storeId)));
+  if (toStore > 0) await creditStore(userId, storeId, toStore, 'refund_fallback', meta);
+  const rest = r2(amount - toStore);
+  if (rest > 0) await credit(userId, rest, 'refund_fallback', meta);
+}
+
+module.exports = { getBalance, getView, credit, creditStore, debitUpTo, storeCreditUsed, reverseDebit, r2 };

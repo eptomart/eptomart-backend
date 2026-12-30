@@ -137,6 +137,7 @@ exports.cloneMarket = async (req, res) => {
 
 // ── Market owners (admins limited to one market) ──
 exports.addOwner = async (req, res) => {
+  if (!enabled()) return fail(res, 400, 'Markets are not switched on yet (set MULTI_MARKET=on on the server), so owners cannot be added');
   const phone = String(req.body.phone || '').replace(/\D/g, '').slice(-10);
   if (phone.length !== 10) return fail(res, 400, 'Enter a 10-digit mobile number');
   const m = await Market.findById(req.params.id);

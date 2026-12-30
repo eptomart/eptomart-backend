@@ -294,7 +294,8 @@ async function notifyExpressItemDeclined(order, result, byName) {
       ? `₹${result.toSource} to your original payment method (5-7 working days) and ₹${result.toWallet} to your Eptomart Express wallet`
       : result.toSource > 0 ? `₹${result.toSource} to your original payment method (5-7 working days)`
       : `₹${result.toWallet} to your Eptomart Express wallet${result.fallback ? ' (original-payment refund could not be processed, so it went to the wallet)' : ''}`;
-    const detail = `Sorry, ${names} ${result.itemNames?.length > 1 ? 'are' : 'is'} unavailable${result.fullyCancelled ? ', so your order was cancelled' : ''}. We refunded ${where}.`;
+    const storeOnly = result.toStoreCredit > 0 ? ` (₹${result.toStoreCredit} of this can be used only at the store you ordered from)` : '';
+    const detail = `Sorry, ${names} ${result.itemNames?.length > 1 ? 'are' : 'is'} unavailable${result.fullyCancelled ? ', so your order was cancelled' : ''}. We refunded ${where}${storeOnly}.`;
     const tpl = process.env.META_WHATSAPP_STATUS_TEMPLATE;
     if (phone && tpl) {
       const params = [order.deliveryAddress?.name || 'Customer', order.orderId, result.fullyCancelled ? 'Order Cancelled ❌' : 'Item Unavailable ⚠️', detail];
@@ -1319,7 +1320,7 @@ const createRazorpayOrder = async (req, res) => {
     if (walletOnly) {
       const taken = await walletSvc.debitUpTo(req.user._id, priced.total, 'wallet_applied', { orderId, orderRef: order._id, note: 'Express order', storeId: priced.cart.store });
       if (taken < priced.total) {
-        if (taken > 0) await walletSvc.credit(req.user._id, taken, 'refund_fallback', { orderId, orderRef: order._id, note: 'Wallet changed during checkout — reversed' });
+        if (taken > 0) await walletSvc.reverseDebit(req.user._id, priced.cart.store, taken, { orderId, orderRef: order._id, note: 'Wallet changed during checkout — reversed' });
         await ExpressOrder.deleteOne({ _id: order._id });
         return fail(res, 409, 'Your wallet balance changed. Please review and try again.');
       }

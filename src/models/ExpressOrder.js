@@ -102,6 +102,7 @@ const expressOrderSchema = new Schema({
     itemNames: [String],
     fallbackToWallet: { type: Boolean, default: false },
     movedToSource: { type: Number, default: 0 },          // wallet-credited amount the customer later sent to the original payment
+    storeCredit: { type: Boolean, default: false },       // returned as store-only credit, because store-only credit paid for it
     fromWallet: { type: Boolean, default: false },        // a source refund created by the customer's "send back to original payment" request
     at:       { type: Date, default: Date.now },
   }],

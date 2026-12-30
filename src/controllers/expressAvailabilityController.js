@@ -1,14 +1,15 @@
 // ============================================
 // EXPRESS — on/off switches
-//   Super Admin : category (all stores) · sub-store (all stores) + the sub-store's default "separate checkout" flag
-//   Store admin : category · sub-store at THIS store + this store's own "separate checkout" choice
-// A switch the Super Admin turned off can't be turned back on by a store (it shows as locked).
+// Switches are set per STORE only (by the store owner, or a Super Admin acting as that store):
+//   category · sub-store · this store's own "separate checkout" choice · main-shop delivery rule
+// The all-stores switches were removed; adminGet is read-only. Old all-stores "off" flags are handed to the stores
+// at startup (expressAvailability.moveGlobalOffsToStores) — until that has run they still count as off.
 // ============================================
 const ExpressCategory = require('../models/ExpressCategory');
 const ExpressSubStore = require('../models/ExpressSubStore');
 const ExpressStore = require('../models/ExpressStore');
 const ExpressOnlineListing = require('../models/ExpressOnlineListing');
-const { lc, listReasons, resolveReason, mainMeta } = require('../services/expressAvailability');
+const { lc, nameRx, listReasons, resolveReason, mainMeta } = require('../services/expressAvailability');
 
 // Validate a main-shop delivery rule body → { mode, minDays, maxDays } or { error }
 const cleanMain = (m) => {
@@ -20,7 +21,6 @@ const cleanMain = (m) => {
 
 const fail = (res, s, m) => res.status(s).json({ success: false, message: m });
 const isId = (v) => /^[a-f\d]{24}$/i.test(String(v || ''));
-const bustAll = () => { try { require('../utils/ttlCache').invalidate('express:cat:'); } catch { /* ignore */ } };
 const bustStore = (id) => { try { require('../utils/ttlCache').invalidate(`express:cat:${id}`); } catch { /* ignore */ } };
 
 // Category names currently sold (one store, or every store when storeId is null)
@@ -38,7 +38,7 @@ async function categoryNames(storeId) {
   return [...set].sort((a, b) => a.localeCompare(b));
 }
 
-// ── Super Admin ──
+// ── Super Admin (read-only overview) ──
 exports.adminGet = async (req, res) => {
   try {
     const [names, shared, subs] = await Promise.all([categoryNames(null), ExpressCategory.find({ store: null }).select('name isActive').lean(), ExpressSubStore.find({}).sort({ sortOrder: 1, name: 1 }).select('name emoji isActive separateCheckout').lean()]);
@@ -47,32 +47,10 @@ exports.adminGet = async (req, res) => {
     const stores = await ExpressStore.find({ isArchived: { $ne: true } }).select('mainDelivery').lean();
     const metas = stores.map(mainMeta); const first = metas[0] || mainMeta(null);
     const mainDelivery = { ...first, mixed: metas.some(m => m.mode !== first.mode || m.minDays !== first.minDays || m.maxDays !== first.maxDays), stores: metas.length };
-    res.json({ success: true, mainDelivery, categories: all.map(n => ({ name: n, isActive: !off.has(lc(n)) })), subStores: subs.map(s => ({ _id: s._id, name: s.name, emoji: s.emoji, isActive: s.isActive !== false, separateCheckout: !!s.separateCheckout })) });
+    res.json({ success: true, readOnly: true, mainDelivery, categories: all.map(n => ({ name: n, isActive: !off.has(lc(n)) })), subStores: subs.map(s => ({ _id: s._id, name: s.name, emoji: s.emoji, isActive: s.isActive !== false, separateCheckout: !!s.separateCheckout })) });
   } catch (e) { console.error('[availability.adminGet]', e); fail(res, 500, 'Could not load switches'); }
 };
-exports.adminSet = async (req, res) => {
-  try {
-    const b = req.body || {};
-    if (b.mainDelivery) {   // ONE switch for every store's main shop: same-day off → pre-orders only
-      const { v, error } = cleanMain(b.mainDelivery); if (error) return fail(res, 400, error);
-      await ExpressStore.updateMany({}, { $set: { mainDelivery: v } });
-      bustAll();
-      return exports.adminGet(req, res);
-    }
-    const turningOff = (b.category && b.category.isActive === false) || (b.subStore && b.subStore.isActive === false);
-    const reason = turningOff ? await resolveReason(b.reason) : null;
-    if (turningOff && !reason) return fail(res, 400, 'Please choose a reason for switching this off.');
-    if (b.category && typeof b.category.name === 'string' && b.category.name.trim()) {
-      await ExpressCategory.updateOne({ store: null, name: b.category.name.trim() }, { $set: { isActive: !!b.category.isActive, offReason: b.category.isActive ? null : reason }, $setOnInsert: { createdBy: 'availability' } }, { upsert: true, collation: { locale: 'en', strength: 2 } });
-    } else if (b.subStore && isId(b.subStore.id)) {
-      const set = {}; if (b.subStore.isActive !== undefined) { set.isActive = !!b.subStore.isActive; set.offReason = b.subStore.isActive ? null : reason; } if (b.subStore.separateCheckout !== undefined) set.separateCheckout = !!b.subStore.separateCheckout;
-      if (!Object.keys(set).length) return fail(res, 400, 'Nothing to change');
-      if (!(await ExpressSubStore.findByIdAndUpdate(b.subStore.id, { $set: set }))) return fail(res, 404, 'Sub-store not found');
-    } else return fail(res, 400, 'Nothing to change');
-    bustAll();
-    return exports.adminGet(req, res);
-  } catch (e) { console.error('[availability.adminSet]', e); fail(res, 500, 'Could not save'); }
-};
+exports.adminSet = (req, res) => fail(res, 410, 'These switches are now set per store. Open the store\'s own dashboard to change them.');
 
 // ── Store admin (owner, or Super Admin acting as the store) ──
 async function ownerView(storeId) {
@@ -110,7 +88,7 @@ exports.ownerSet = async (req, res) => {
       let reason = null;
       if (!b.category.visible) { reason = await resolveReason(b.reason); if (!reason) return fail(res, 400, 'Please choose a reason for switching this off.'); }
       if (b.category.visible && (await ExpressCategory.exists({ store: null, name, isActive: false }).catch(() => null))) return fail(res, 403, 'This category is switched off by Eptomart for all stores.');
-      await ExpressStore.updateOne({ _id: storeId }, b.category.visible ? { $pull: { 'shopLayout.hiddenCategories': name, closures: { kind: 'category', key: name } } } : { $addToSet: { 'shopLayout.hiddenCategories': name } });
+      await ExpressStore.updateOne({ _id: storeId }, b.category.visible ? { $pull: { 'shopLayout.hiddenCategories': nameRx(name), closures: { kind: 'category', key: nameRx(name) } } } : { $addToSet: { 'shopLayout.hiddenCategories': name } });
       if (!b.category.visible) { await ExpressStore.updateOne({ _id: storeId }, { $pull: { closures: { kind: 'category', key: name } } }); await ExpressStore.updateOne({ _id: storeId }, { $push: { closures: { kind: 'category', key: name, reason, at: new Date(), by: req.manager.name || '' } } }); }
     } else if (b.subStore && isId(b.subStore.id)) {
       const id = b.subStore.id, set = {}; let subReason = null;

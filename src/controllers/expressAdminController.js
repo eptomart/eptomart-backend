@@ -2532,7 +2532,22 @@ const adminWalletCredit = async (req, res) => {
   } catch (err) { console.error('[express.adminWalletCredit]', err); fail(res, 500, 'Failed to add wallet money'); }
 };
 
+// ── HSN codes that are blank or were only guessed ──
+const adminHsnReview = async (req, res) => {
+  try { res.json({ success: true, ...(await require('../services/expressHsnService').listForReview()) }); }
+  catch (err) { console.error('[express.adminHsnReview]', err); fail(res, 500, 'Failed to load HSN codes'); }
+};
+const adminConfirmHsn = async (req, res) => {
+  try {
+    if (!require('../utils/expressHsn').valid(req.body.hsnCode)) return fail(res, 400, 'HSN code must be 4–8 digits');
+    const product = await require('../services/expressHsnService').confirmCode(req.params.productId, req.body.hsnCode);
+    if (!product) return fail(res, 404, 'Product not found');
+    res.json({ success: true, product });
+  } catch (err) { console.error('[express.adminConfirmHsn]', err); fail(res, 500, 'Failed to save the HSN code'); }
+};
+
 module.exports = {
+  adminHsnReview, adminConfirmHsn,
   adminWalletLookup, adminWalletCredit,
   adminPreviewDecline, adminDeclineItems,
   _bulk: { upsertOnlineListing, ensureAdminCategory, descriptionSystem: EXPRESS_DESCRIPTION_SYSTEM },

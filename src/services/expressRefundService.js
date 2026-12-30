@@ -53,6 +53,11 @@ async function declineItems(order, { itemIds, code, reason, actorName, razorpay 
   if (!chosen.length) bad('Those items are already declined or not on this order');
 
   const calc = computeRefund(order, itemIds);
+  // Store-only credit still to be returned on this order (read before anything is changed)
+  const storeUsed = (order.pricing.walletApplied || 0) > 0 ? await wallet.storeCreditUsed(order.buyer, order.orderId, order.store) : 0;
+  const storeReturned = (order.refunds || []).filter((r) => r.storeCredit).reduce((a, r) => a + (r.amount || 0), 0);
+  const storeLeft = Math.max(0, r2(storeUsed - storeReturned));
+  const unrefunded = r2((order.pricing.total || 0) - (order.pricing.refundedAmount || 0));
   const itemNames = calc.chosen.map((i) => i.name);
   const note = String(reason || '').trim() || (dcode === 'out_of_stock' ? 'Item unavailable' : 'Declined by store');
 
@@ -106,10 +111,19 @@ async function declineItems(order, { itemIds, code, reason, actorName, razorpay 
       }
     }
   }
-  if (toWallet > 0) {
-    await wallet.credit(order.buyer, toWallet, calc.fullDecline ? 'order_cancelled' : (fallback ? 'refund_fallback' : 'item_declined'),
+  // Card and general wallet money is returned first; whatever is left was store-only credit and stays usable only at this store.
+  const otherLeft = Math.max(0, r2(unrefunded - storeLeft - toSource));
+  const toStoreCredit = r2(Math.min(storeLeft, Math.max(0, toWallet - otherLeft)));
+  const toGeneral = r2(toWallet - toStoreCredit);
+  if (toStoreCredit > 0) {
+    await wallet.creditStore(order.buyer, order.store, toStoreCredit, calc.fullDecline ? 'order_cancelled' : 'item_declined',
+      { orderId: order.orderId, orderRef: order._id, note: `${itemNames.join(', ')} — ${note} (store credit)` });
+    entries.push({ amount: toStoreCredit, mode: 'wallet', status: 'completed', reason: note, itemNames, storeCredit: true });
+  }
+  if (toGeneral > 0) {
+    await wallet.credit(order.buyer, toGeneral, calc.fullDecline ? 'order_cancelled' : (fallback ? 'refund_fallback' : 'item_declined'),
       { orderId: order.orderId, orderRef: order._id, note: `${itemNames.join(', ')} — ${note}` });
-    entries.push({ amount: toWallet, mode: 'wallet', status: 'completed', reason: note, itemNames, fallbackToWallet: fallback });
+    entries.push({ amount: toGeneral, mode: 'wallet', status: 'completed', reason: note, itemNames, fallbackToWallet: fallback });
   }
   order.refunds.push(...entries);
   order.pricing.refundedAmount = r2((order.pricing.refundedAmount || 0) + amount);
@@ -122,7 +136,7 @@ async function declineItems(order, { itemIds, code, reason, actorName, razorpay 
     order.timeline.push({ status: 'cancelled', note: order.cancelReason });
   }
   await order.save();
-  return { amount, toWallet, toSource, fallback, fullyCancelled: calc.fullDecline, itemNames, code: dcode };
+  return { amount, toWallet, toStoreCredit, toSource, fallback, fullyCancelled: calc.fullDecline, itemNames, code: dcode };
 }
 
 
@@ -131,7 +145,7 @@ async function declineItems(order, { itemIds, code, reason, actorName, razorpay 
 // by card/UPI (wallet-paid money always stays in the wallet), and only while it is still in the wallet.
 function walletRefundState(order) {
   const refunds = order.refunds || [];
-  const eligible = r2(refunds.filter((r) => r.mode === 'wallet' && r.status === 'completed').reduce((a, r) => a + Math.max(0, (r.amount || 0) - (r.movedToSource || 0)), 0));
+  const eligible = r2(refunds.filter((r) => r.mode === 'wallet' && r.status === 'completed' && !r.storeCredit).reduce((a, r) => a + Math.max(0, (r.amount || 0) - (r.movedToSource || 0)), 0));
   const p = order.pricing || {};
   const cardPaid = r2((p.total || 0) - (p.walletApplied || 0));
   const alreadyToSource = r2(refunds.filter((r) => r.mode === 'source' && r.status !== 'failed').reduce((a, r) => a + (r.amount || 0), 0));
@@ -168,7 +182,7 @@ async function moveWalletRefundToSource(order, { userId, razorpay }) {
   let left = taken;
   for (const r of order.refunds) {
     if (left <= 0) break;
-    if (r.mode !== 'wallet' || r.status !== 'completed') continue;
+    if (r.mode !== 'wallet' || r.status !== 'completed' || r.storeCredit) continue;
     const room = r2((r.amount || 0) - (r.movedToSource || 0));
     const mv = r2(Math.min(room, left)); if (mv > 0) { r.movedToSource = r2((r.movedToSource || 0) + mv); left = r2(left - mv); }
   }

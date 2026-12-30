@@ -386,7 +386,7 @@ async function forkSharedProduct(storeId, product) {
   }
   const copy = await ExpressProduct.create({
     ...base, unit: product.unit, isWeightBased: product.isWeightBased,
-    procurementBaseCost: product.procurementBaseCost, gstRate: product.gstRate, hsnCode: product.hsnCode,
+    procurementBaseCost: product.procurementBaseCost, gstRate: product.gstRate, hsnCode: product.hsnCode, hsnAuto: product.hsnAuto,
     minOrderQty: product.minOrderQty, maxOrderQty: product.maxOrderQty, ownerStore: storeId,
   });
   const sp = await ExpressStoreProduct.findOne({ store: storeId, product: product._id }).select('pluOverride').lean();

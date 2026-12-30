@@ -149,6 +149,9 @@ const expressOrderSchema = new Schema({
     recordedAt: Date,
   },
 
+  // What the last daily settlement saw (see expressSettlementService); any difference is booked on the next statement.
+  settled: { state: String, refunded: Number, goodwill: Number },
+
   timeline: [{
     status: String,
     note: String,

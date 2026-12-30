@@ -356,5 +356,8 @@ setTimeout(() => {
 }, 25000);
 setInterval(xpSvc.sweepStockAlerts, 5 * 60 * 1000);      // back-in-stock requests
 setInterval(xpSvc.sweepListReminders, 10 * 60 * 1000);   // weekly basket reminders
+// Daily store accounts: closes each finished day soon after midnight (Indian time), and any day missed while the server was down
+const closeStoreDays = () => require('./src/services/expressSettlementService').closeDueDays().catch((e) => console.error('[express] daily accounts:', e.message));
+setTimeout(closeStoreDays, 30000); setInterval(closeStoreDays, 10 * 60 * 1000);
 
 module.exports = app;

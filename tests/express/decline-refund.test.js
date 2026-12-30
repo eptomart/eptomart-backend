@@ -205,7 +205,7 @@ test('WP-01 part-wallet order: wallet debited once on confirmation; gateway fee 
   reset(); await walletSvc.credit('U1', 100, 'manual_credit');
   const o = mkOrder({ paymentStatus: 'pending', orderStatus: 'placed' }); o.pricing.walletApplied = 60; o.pricing.walletDebited = false;
   await customer.confirmExpressPayment(o, { razorpayPaymentId: 'pay_9' });
-  assert.equal(wallets.U1.balance, 40); assert.equal(o.pricing.walletDebited, true); assert.equal(o.pricing.razorpayFee, 3.9); assert.equal(o.paymentStatus, 'paid');
+  assert.equal(wallets.U1.balance, 40); assert.equal(o.pricing.walletDebited, true); assert.equal(o.pricing.razorpayFee, 4.1); assert.equal(o.paymentStatus, 'paid');
   await customer.confirmExpressPayment(o, { razorpayPaymentId: 'pay_9' }); // a repeat confirmation must not debit again
   assert.equal(wallets.U1.balance, 40);
 });

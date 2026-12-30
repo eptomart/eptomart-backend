@@ -183,4 +183,14 @@ router.patch('/stores/:storeId/always-in-stock', protectSuperAdmin, bulk.bulkUpl
 router.get ('/bulk-upload/template',          protectSuperAdmin, bulk.bulkUploaderOnly, bulk.template);
 router.get ('/bulk-upload/koyambedu-search',  protectSuperAdmin, bulk.bulkUploaderOnly, bulk.searchKoyambedu);
 
+// Daily store accounts: statements, payouts and each store's platform fee — super admin only
+const settle = require('../controllers/expressSettlementController');
+router.get  ('/settlements/overview',        protectSuperAdmin, settle.overview);
+router.get  ('/settlements',                 protectSuperAdmin, settle.list);
+router.patch('/settlements/start',           protectSuperAdmin, settle.setStart);
+router.get  ('/settlements/:id',             protectSuperAdmin, settle.get);
+router.post ('/settlements/:id/paid',        protectSuperAdmin, settle.markPaid);
+router.post ('/settlements/:id/unpaid',      protectSuperAdmin, settle.markUnpaid);
+router.patch('/stores/:storeId/platform-fee', protectSuperAdmin, settle.setTerms);
+
 module.exports = router;

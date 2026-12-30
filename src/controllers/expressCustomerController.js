@@ -1372,13 +1372,11 @@ async function confirmExpressPayment(order, { razorpayPaymentId, razorpaySignatu
   // Payment received → order stays 'placed' until the store owner/admin confirms it by hand.
   order.orderStatus = 'placed';
   order.timeline.push({ status: 'placed', note: 'Payment received — awaiting store confirmation' });
-  // Razorpay's own cut — flat 2% of what the customer actually paid,
-  // online payments only (never for demo orders, which never really pay
-  // Razorpay anything). Matches the same rate Koyambedu Daily's P&L uses
-  // (RAZORPAY_FEE_PERCENT) for consistency across verticals.
+  // Razorpay's own cut of what the customer paid online (never for demo
+  // orders) — the same rate the daily store accounts deduct.
   if (!order.isDemoOrder) {
     const cardPortion = Math.max(0, (order.pricing.total || 0) - (order.pricing.walletApplied || 0));
-    order.pricing.razorpayFee = Math.round(cardPortion * 2) / 100;
+    order.pricing.razorpayFee = require('../services/expressSettlementService').gatewayFee(cardPortion);
   }
   // Wallet share of a part-wallet/part-card order is taken once, now that the
   // card part has actually been paid.
